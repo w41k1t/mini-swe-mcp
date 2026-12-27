@@ -1,0 +1,5 @@
+services:
+  sandbox:
+    volumes:
+      - ${WORKSPACE_HOST_PATH:-./mcp-workspace}:/workspace:ro
+      - ${MINI_SWE_LOG_DIR:-./data/logs}:/tmp/mini-swe-logs:ro

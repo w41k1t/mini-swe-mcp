@@ -1,0 +1,32 @@
+name: mini-swe-mcp
+
+services:
+  sandbox:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        UID: ${MINI_SWE_UID:-1000}
+        GID: ${MINI_SWE_GID:-1000}
+    image: mini-swe-sandbox:local
+    container_name: ${CONTAINER_NAME:-mini-swe-mcp-sandbox}
+    init: true
+    command: ["sleep", "infinity"]
+    working_dir: /workspace
+    user: "${MINI_SWE_UID:-1000}:${MINI_SWE_GID:-1000}"
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 4g
+    cpus: 2.0
+    pids_limit: 256
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    volumes:
+      - ${WORKSPACE_HOST_PATH:-./mcp-workspace}:/workspace
+      - ${MINI_SWE_LOG_DIR:-./data/logs}:/tmp/mini-swe-logs:ro
+    stop_grace_period: 5s
+    restart: unless-stopped
