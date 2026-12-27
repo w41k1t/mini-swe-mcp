@@ -188,6 +188,30 @@ docker compose up -d --force-recreate
 
 `docker-compose.review.yml` 會同時把 `/workspace` 與 `/tmp/mini-swe-logs` 設為唯讀；容器內 `/tmp` 仍可作為暫存。Review 時仍建議在 prompt 明確要求模型不要修改檔案，但 Docker `:ro` 掛載才是真正防止寫入的邊界。
 
+### 3.7 自訂沙盒工具鏈（選用 dev image）
+
+預設映像保持精簡、通用（Python 3 + git/rg/fd/jq/curl 等）；不同專案可選用以下方式加入自己的工具鏈，不需要改動預設行為：
+
+- **額外 Debian 套件**：在 `.env` 設定 `EXTRA_APT_PACKAGES`（空白分隔），例如：
+  ```dotenv
+  EXTRA_APT_PACKAGES="golang-go cargo openjdk-17-jdk"
+  ```
+  然後 `docker compose up -d --build --force-recreate`。
+- **Node.js 24 範例（選用 override）**：
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.node.yml up -d --build --force-recreate
+  docker exec mini-swe-mcp-sandbox node --version
+  docker exec mini-swe-mcp-sandbox npm --version
+  ```
+  這會 build `sandbox-node` build target 並使用 `mini-swe-sandbox-node:local`；不會影響預設 `mini-swe-sandbox:local` 映像。可與 `docker-compose.net.yml`、`docker-compose.review.yml` 一起疊加使用。
+- **其他工具鏈**：在 `Dockerfile` 增加自己的 `FROM base AS sandbox-xxx` target（或維護自己的 Dockerfile），再以自己的 compose override 指定 `build.target` 與 `image`。若只是需要系統套件，優先用 `EXTRA_APT_PACKAGES` 即可。
+
+還原預設精簡映像：
+
+```bash
+docker compose up -d --force-recreate
+```
+
 ---
 
 ## 4. cloudflared Named Tunnel 與 Host 標頭（避免 421）

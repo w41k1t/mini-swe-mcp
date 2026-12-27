@@ -1,0 +1,7 @@
+services:
+  sandbox:
+    build:
+      target: sandbox-node
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-bookworm-slim}
+    image: ${SANDBOX_NODE_IMAGE:-mini-swe-sandbox-node:local}
