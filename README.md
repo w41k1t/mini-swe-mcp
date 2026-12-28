@@ -191,6 +191,15 @@ Measured `tools/list` schema overhead (`python benchmarks/token_overhead.py`):
 
 ---
 
+## Examples & Walkthroughs
+
+Ready-to-run examples showing real end-to-end conversations, config files, and programmatic usage:
+- **[Claude Desktop & Claude Code (`examples/claude-desktop/`)](examples/claude-desktop/README.md)** — Drop-in `claude_desktop_config.json` (writable + `--read-only` review servers) and a full bug-fix + log-slicing walkthrough.
+- **[Gemini App Web & Mobile (`examples/gemini-app/`)](examples/gemini-app/README.md)** — Step-by-step `mini-swe-mcp init` + `cloudflared` + OAuth 2.1 consent walkthrough and mobile coding/review prompts.
+- **[Programmatic Python Client (`examples/python_client.py`)](examples/python_client.py)** — 45-line MCP `stdio` client listing tools/prompts, reading `sandbox://info`, and executing a command in a read-only sandbox.
+
+---
+
 ## Documentation
 
 - **[Client Setup Guide (`docs/clients.md`)](docs/clients.md)** — Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, Zed, OpenCode, Gemini App, ChatGPT.

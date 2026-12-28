@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "mini-swe": {
+      "command": "mini-swe-mcp",
+      "args": [
+        "stdio",
+        "--workspace",
+        "/absolute/path/to/mcp-workspace"
+      ]
+    },
+    "mini-swe-review": {
+      "command": "mini-swe-mcp",
+      "args": [
+        "stdio",
+        "--workspace",
+        "/absolute/path/to/mcp-workspace",
+        "--container",
+        "mini-swe-mcp-review",
+        "--read-only"
+      ]
+    }
+  }
+}

@@ -1,0 +1,13 @@
+# Example ~/.cloudflared/config.yml for mini-swe-mcp
+# Replace <TUNNEL_UUID>, <user>, and mcp.example.com with your values.
+
+tunnel: <TUNNEL_UUID>
+credentials-file: /home/<user>/.cloudflared/<TUNNEL_UUID>.json
+
+ingress:
+  - hostname: mcp.example.com
+    service: http://127.0.0.1:8765
+    originRequest:
+      # Required so HostCheckMiddleware & FastMCP DNS rebinding protection accept the Host header
+      httpHostHeader: mcp.example.com
+  - service: http_status:404
