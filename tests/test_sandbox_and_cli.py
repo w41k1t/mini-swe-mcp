@@ -19,7 +19,6 @@ from mini_swe_mcp.sandbox import (
 from mini_swe_mcp.trajectories import TrajectoryRecorder, export_mini_swe_trajectory
 from mini_swe_mcp.truncation import StreamingOutputCapture
 
-
 # ---------------------------------------------------------------------------
 # Workspace safety preflight & hardened run args
 # ---------------------------------------------------------------------------
