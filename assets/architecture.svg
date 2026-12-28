@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-label="mini-swe-mcp architecture diagram">
+  <defs>
+    <linearGradient id="archBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="arrowPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa"/>
+    </marker>
+  </defs>
+
+  <rect width="960" height="440" rx="16" fill="url(#archBg)"/>
+
+  <!-- Title -->
+  <text x="32" y="38" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" fill="#f8fafc">Dual-Transport Architecture: Local stdio &amp; Remote OAuth 2.1 Streamable HTTP</text>
+
+  <!-- Left Column: Local Clients -->
+  <g transform="translate(32, 62)">
+    <rect width="230" height="144" rx="12" fill="#0f172a" stroke="#38bdf8" stroke-width="1.6"/>
+    <text x="16" y="28" font-family="system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#7dd3fc">Local MCP Clients</text>
+    <text x="16" y="52" font-family="ui-monospace, monospace" font-size="11.5" fill="#e2e8f0">• Claude Desktop / Code</text>
+    <text x="16" y="72" font-family="ui-monospace, monospace" font-size="11.5" fill="#e2e8f0">• Cursor / Windsurf</text>
+    <text x="16" y="92" font-family="ui-monospace, monospace" font-size="11.5" fill="#e2e8f0">• VS Code / Zed / OpenCode</text>
+    <rect x="16" y="108" width="198" height="22" rx="6" fill="#1e293b"/>
+    <text x="115" y="123" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11" fill="#38bdf8">stdio (zero OAuth setup)</text>
+  </g>
+
+  <!-- Left Column: Remote Clients -->
+  <g transform="translate(32, 232)">
+    <rect width="230" height="172" rx="12" fill="#0f172a" stroke="#a78bfa" stroke-width="1.6"/>
+    <text x="16" y="28" font-family="system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#c4b5fd">Remote HTTPS Clients</text>
+    <text x="16" y="52" font-family="ui-monospace, monospace" font-size="11.5" fill="#e2e8f0">• Gemini App Custom App</text>
+    <text x="16" y="72" font-family="ui-monospace, monospace" font-size="11.5" fill="#e2e8f0">• ChatGPT Remote MCP</text>
+    <text x="16" y="92" font-family="ui-monospace, monospace" font-size="11.5" fill="#e2e8f0">• Self-hosted HTTPS</text>
+    <rect x="16" y="108" width="198" height="22" rx="6" fill="#1e293b"/>
+    <text x="115" y="123" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" fill="#c4b5fd">cloudflared / Caddy TLS</text>
+    <rect x="16" y="138" width="198" height="22" rx="6" fill="#1e293b"/>
+    <text x="115" y="153" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" fill="#e9d5ff">OAuth 2.1 PKCE + DCR</text>
+  </g>
+
+  <!-- Arrows Left -> Center -->
+  <line x1="262" y1="134" x2="328" y2="180" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrowBlue)"/>
+  <line x1="262" y1="316" x2="328" y2="270" stroke="#a78bfa" stroke-width="2" marker-end="url(#arrowPurple)"/>
+
+  <!-- Center Column: mini-swe-mcp Server -->
+  <g transform="translate(336, 62)">
+    <rect width="286" height="342" rx="12" fill="#0f172a" stroke="#34d399" stroke-width="1.8"/>
+    <text x="18" y="30" font-family="system-ui, sans-serif" font-size="14.5" font-weight="700" fill="#6ee7b7">mini-swe-mcp Harness</text>
+    <text x="18" y="48" font-family="ui-monospace, monospace" font-size="11" fill="#94a3b8">Python • MCP 2.x • Stateless HTTP / stdio</text>
+
+    <!-- 2 Tools box -->
+    <rect x="18" y="64" width="250" height="72" rx="8" fill="#111827" stroke="#38bdf8" stroke-opacity="0.7"/>
+    <text x="30" y="85" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#7dd3fc">Strictly 2 Tools (tools/list)</text>
+    <text x="30" y="105" font-family="ui-monospace, monospace" font-size="11.5" fill="#e2e8f0">1. bash       (stateless exec)</text>
+    <text x="30" y="124" font-family="ui-monospace, monospace" font-size="11.5" fill="#e2e8f0">2. job_manage (status/cancel/list)</text>
+
+    <!-- JobManager + Truncation -->
+    <rect x="18" y="148" width="250" height="82" rx="8" fill="#111827" stroke="#34d399" stroke-opacity="0.6"/>
+    <text x="30" y="169" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#6ee7b7">JobManager + Ring Buffer</text>
+    <text x="30" y="188" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">• Sync wait (1–45s) → async job</text>
+    <text x="30" y="205" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">• Head 5k + Tail 5k truncation</text>
+    <text x="30" y="222" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">• Host log writer (10 MB cap)</text>
+
+    <!-- Security + Trajectories -->
+    <rect x="18" y="242" width="250" height="84" rx="8" fill="#111827" stroke="#a78bfa" stroke-opacity="0.6"/>
+    <text x="30" y="263" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#c4b5fd">Security &amp; Observability</text>
+    <text x="30" y="282" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">• Fail-closed OAuth 2.1 + Host 421</text>
+    <text x="30" y="299" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">• Opt-in Prompts &amp; sandbox://info</text>
+    <text x="30" y="316" font-family="ui-monospace, monospace" font-size="11" fill="#cbd5e1">• JSONL + .traj.json trajectories</text>
+  </g>
+
+  <!-- Arrow Center -> Right -->
+  <line x1="622" y1="232" x2="674" y2="232" stroke="#34d399" stroke-width="2.2" marker-end="url(#arrowGreen)"/>
+  <text x="648" y="218" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" fill="#6ee7b7">exec</text>
+
+  <!-- Right Column: Hardened Docker Sandbox -->
+  <g transform="translate(682, 62)">
+    <rect width="246" height="342" rx="12" fill="#0f172a" stroke="#fbbf24" stroke-width="1.8"/>
+    <text x="16" y="30" font-family="system-ui, sans-serif" font-size="14" font-weight="700" fill="#fde68a">Hardened Docker Sandbox</text>
+    <text x="16" y="48" font-family="ui-monospace, monospace" font-size="11" fill="#94a3b8">Persistent container • stateless exec</text>
+
+    <rect x="16" y="64" width="214" height="114" rx="8" fill="#111827" stroke="#fbbf24" stroke-opacity="0.5"/>
+    <text x="26" y="84" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" fill="#fde68a">Isolation Boundary</text>
+    <text x="26" y="103" font-family="ui-monospace, monospace" font-size="11" fill="#e2e8f0">• read_only rootfs</text>
+    <text x="26" y="120" font-family="ui-monospace, monospace" font-size="11" fill="#e2e8f0">• cap_drop: [ALL]</text>
+    <text x="26" y="137" font-family="ui-monospace, monospace" font-size="11" fill="#e2e8f0">• network_mode: none</text>
+    <text x="26" y="154" font-family="ui-monospace, monospace" font-size="11" fill="#e2e8f0">• non-root UID:GID aligned</text>
+    <text x="26" y="170" font-family="ui-monospace, monospace" font-size="11" fill="#e2e8f0">• pids: 256 • mem: 4g • init</text>
+
+    <rect x="16" y="190" width="214" height="72" rx="8" fill="#111827" stroke="#38bdf8" stroke-opacity="0.5"/>
+    <text x="26" y="210" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" fill="#7dd3fc">Scoped Mounts Only</text>
+    <text x="26" y="229" font-family="ui-monospace, monospace" font-size="11" fill="#e2e8f0">/workspace         (rw | ro)</text>
+    <text x="26" y="246" font-family="ui-monospace, monospace" font-size="11" fill="#e2e8f0">/tmp/mini-swe-logs (ro)</text>
+
+    <rect x="16" y="274" width="214" height="52" rx="8" fill="#111827" stroke="#f87171" stroke-opacity="0.5"/>
+    <text x="26" y="294" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" fill="#fca5a5">Process Cleanup</text>
+    <text x="26" y="313" font-family="ui-monospace, monospace" font-size="10.5" fill="#e2e8f0">setsid PGID + /proc env tag</text>
+  </g>
+</svg>

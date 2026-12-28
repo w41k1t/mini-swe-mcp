@@ -1,0 +1,33 @@
+name: Bug report
+description: Report a reproducible bug in mini-swe-mcp
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Transport mode
+      options:
+        - stdio (local client)
+        - Streamable HTTP + OAuth 2.1 (remote client)
+        - CLI / sandbox management
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `mini-swe-mcp doctor`
+      description: Redact any private hostnames or paths before pasting.
+      render: text
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true

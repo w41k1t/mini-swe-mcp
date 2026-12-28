@@ -14,77 +14,91 @@ BASH_TOOL_DESCRIPTION = """\
 Execute a shell command inside an isolated, resource-limited Docker sandbox. Repository checkouts are mounted
 under /workspace. You cannot access the host filesystem, other projects, SSH keys, or Docker.
 
-## Execution model (important)
+## Execution model
 - Every call runs in a NEW stateless subshell. `cd`, exported variables, shell functions, and background shell
   state do NOT persist between calls.
 - Pass an absolute container path in `cwd` (for example `/workspace/my-repo/src`); it must resolve inside
-  `/workspace`. The default is `/workspace`. Alternatively chain steps in one call: `cd /workspace/repo && ...`.
-- stdin is closed (non-interactive). Commands like `vim`, `less`, `git add -p`, or anything waiting for keyboard
-  input will fail or hang. Use non-interactive flags (`git --no-pager`, `-y`, `--batch`, etc.).
-- The container has no outbound network by default. Do not rely on downloading dependencies unless the operator enabled it.
+  `/workspace` (default `/workspace`). Alternatively chain steps in one call: `cd /workspace/repo && ...`.
+- stdin is closed (non-interactive). Avoid `vim`, `less`, `git add -p`, or prompts waiting for keyboard input.
+  Use non-interactive flags (`git --no-pager`, `-y`, `--batch`).
+- No outbound network by default. Do not assume packages can be downloaded unless the operator enabled networking.
 
 ## Recommended workflow
-1. Explore first: use `rg`, `fd`/`find`, and targeted line ranges instead of reading whole trees.
-   Example: `rg -n "pattern" .` or `nl -ba path/to/file.py | sed -n '120,220p'`.
-2. Reproduce the bug or establish a baseline with a small test command.
+1. Explore first with `rg`, `fd`/`find`, and bounded line ranges instead of dumping entire files:
+   `rg -n "pattern" .` or `nl -ba path/to/file.py | sed -n '120,220p'`
+2. Reproduce the issue or run a targeted baseline test.
 3. Edit precisely. Prefer inline `python3` for exact string replacement (safer than `sed` escaping):
    `python3 - <<'PY' ... PY`
-   Inspect the before/after diff immediately.
-4. Verify with the relevant test suite, edge cases, and `git diff` / `git status`.
+4. Verify with relevant tests, edge cases, and `git diff` / `git status`.
 
-## Reading files and logs without flooding context
-- NEVER `cat` large files or print an unbounded log. Read slices with line numbers.
-- Output is truncated at roughly 12,000 characters: when truncated, you receive the first 5,000 and last 5,000
-  characters with a marker showing how many characters were omitted.
-- The complete stream (up to a 10 MB hard cap) is written to the host-side `log_path`, mounted read-only in the
-  container at `/tmp/mini-swe-logs/<job_id>.log`. Read specific sections with:
-  `nl -ba /tmp/mini-swe-logs/<job_id>.log | sed -n '200,320p'`
-- If the response says `log_capped: true`, writing stopped at the hard cap; narrow your command output and rerun
-  if you need the missing portion.
-- The log directory is read-only inside the sandbox; read it freely, but write scratch files to /tmp or /workspace.
+## Bounded output and log slicing
+- Never `cat` huge files or unbounded logs. Output above ~12,000 chars keeps the first 5,000 + last 5,000 chars
+  with an omission marker pointing to `/tmp/mini-swe-logs/<job_id>.log` (mounted read-only, capped at 10 MB).
+- Read omitted sections with `nl -ba /tmp/mini-swe-logs/<job_id>.log | sed -n '200,320p'`.
+- If `log_capped: true`, narrow your command output and rerun. Write scratch files to `/tmp` or `/workspace`.
 
-## Parameters
-- `command` (required): one non-empty shell command. Pipes, `&&`, heredocs, and inline Python are supported.
-- `cwd` (optional): absolute working directory inside `/workspace` (default `/workspace`).
-- `wait_seconds` (default 20, range 1..45): how long to wait synchronously. If the command is still running after
-  this, the tool returns `status: running` plus a `job_id`; the process keeps running in the background.
-- `timeout_seconds` (default 300, range 5..900): hard wall-clock limit for the whole task. On timeout the sandbox
-  terminates the process group and returns `status: timeout` (exit_code 124).
-
-## Output format
-Responses are structured plain text, not JSON:
-  status: completed | running | timeout | cancelled | failed | error
-  exit_code: ...
-  truncated: true|false
-  log_path: /tmp/mini-swe-logs/<job_id>.log
-  ...
-  ---
-  <raw command output>
-
-## Background jobs
-If a response has `status: running`, do NOT submit the same command again. Call
-`job_manage(action="status", job_id="...")` to poll (optionally with wait_seconds for long polling) or
-`job_manage(action="cancel", job_id="...")` to terminate the process group. While a job is still running,
-status returns only the tail of its output (about 2,500 characters); once completed you receive the full
-head/tail-truncated result and log path.
+## Parameters & background jobs
+- `command` (required): single shell command (pipes, `&&`, heredocs, inline Python supported).
+- `cwd` (optional): absolute path inside `/workspace` (default `/workspace`).
+- `wait_seconds` (1..45, default 20): synchronous wait before moving to background (`status: running` + `job_id`).
+- `timeout_seconds` (5..900, default 300): hard wall-clock limit; kills the process group (`status: timeout`, exit 124).
+- Output is structured plain text (`key: value` header, `---`, raw output).
+- If `status: running`, do NOT resubmit the command; poll or cancel it via `job_manage`.
 """
 
 JOB_MANAGE_TOOL_DESCRIPTION = """\
-Inspect, list, or cancel background commands started by the bash tool. Jobs survive across HTTP requests
-because the server tracks them even though the MCP transport is stateless.
+Inspect, list, or cancel background commands started by `bash`. Jobs survive across stateless HTTP requests.
 
 ## Actions
-- `action="status"` (requires `job_id`): return current status, exit_code, log_path, truncation metadata, and
-  output. While running, only the last ~2,500 characters are returned. Use `wait_seconds` (0..30, default 10)
-  to long-poll until the job finishes or the wait expires. Once completed/timeout/cancelled, the full
-  head/tail-truncated output is returned.
-- `action="cancel"` (requires `job_id`): terminate the job's process group and all sandbox processes carrying
-  its job tag. Waits briefly for cleanup, then returns the final job status.
-- `action="list"` (no `job_id`): list running jobs and jobs finished within the one-hour TTL, newest first.
+- `status` (requires `job_id`): returns status, exit_code, log_path, truncation metadata, and output. While
+  running, returns only the last ~2,500 chars; pass `wait_seconds` (0..30, default 10) to long-poll. Once finished,
+  returns full head/tail-truncated output.
+- `cancel` (requires `job_id`): terminates the job's process group and all env-tagged sandbox processes.
+- `list` (no `job_id`): lists running jobs and jobs completed within the TTL (default 1 hour), newest first.
 
-## Output format
-Structured plain text with a header (`status`, `job_id`, `exit_code`, `truncated`, `log_path`, `log_capped`,
-`elapsed_seconds`, `omitted_chars`, ...) followed by a `---` separator and raw output. Read omitted sections
-of the complete log with `nl -ba <log_path> | sed -n 'start,endp'` inside the sandbox. Do not resubmit a
-running job's command; poll or cancel it instead.
+Responses use structured plain text (`header` + `---` + raw output). Read omitted log lines with
+`nl -ba <log_path> | sed -n 'start,endp'`. Never resubmit a running command; poll or cancel it instead.
+"""
+
+SWE_SOLVE_PROMPT_TEMPLATE = """\
+Solve the following software engineering task inside the /workspace sandbox using the disciplined mini-swe workflow.
+
+Task:
+{task}
+{repo_section}
+Follow these steps strictly using only `bash` and `job_manage`:
+1. **Orient**: Inspect repository layout and git status (`git status -sb`, `fd`, `rg`). Do not dump large files.
+2. **Reproduce**: Find and run the narrowest test or command that reproduces the bug or establishes a baseline.
+3. **Read precisely**: Inspect only relevant slices with `nl -ba <file> | sed -n 'start,endp'`.
+4. **Edit minimally**: Apply focused changes (prefer inline `python3` scripts for exact edits over fragile `sed`).
+5. **Verify**: Re-run the targeted test, run the broader affected test suite, and review `git diff` + `git status`.
+6. **Report**: Summarize the root cause, the exact files/lines changed, and the verification commands + results.
+"""
+
+CODE_REVIEW_PROMPT_TEMPLATE = """\
+Perform a thorough, read-only code review in the /workspace sandbox. Do NOT modify any repository files.
+
+Review target:
+{target}
+
+Workflow:
+1. Inspect the relevant diff or files using `git diff`, `git log`, `rg`, and bounded `nl -ba | sed -n` slices.
+2. Focus on real bugs, security vulnerabilities, race conditions, error-handling gaps, edge cases, and test coverage.
+3. Avoid nitpicking formatting unless it impacts correctness or maintainability.
+4. Report findings grouped by severity (Critical / High / Medium / Low) with exact `path:line` citations and
+   concrete remediation suggestions.
+"""
+
+DEBUG_FAILURE_PROMPT_TEMPLATE = """\
+Diagnose the failing command, test, or build inside the /workspace sandbox without flooding context.
+
+Failure description:
+{symptom}
+
+Workflow:
+1. Reproduce the failure with the smallest possible command (use `wait_seconds` and `job_manage` for long runs).
+2. If output is truncated, inspect the exact error lines from `/tmp/mini-swe-logs/<job_id>.log` using
+   `rg -n` and `nl -ba <log_path> | sed -n 'start,endp'`.
+3. Trace the failure to its root cause in source code and verify your hypothesis with a targeted check.
+4. Present the root cause with exact `file:line` references and a minimal, verified fix plan (or fix if requested).
 """

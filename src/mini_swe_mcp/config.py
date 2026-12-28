@@ -3,7 +3,7 @@ from __future__ import annotations
 import ipaddress
 import os
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+TransportMode = Literal["http", "stdio"]
 
 
 def _unset(value: str | None) -> str | None:
@@ -69,12 +70,18 @@ def _reject_placeholder(value: str, name: str) -> None:
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
 
+    transport: TransportMode = "http"
     host: str = "127.0.0.1"
     port: int = Field(default=8765, ge=1, le=65535)
     container_name: str = "mini-swe-mcp-sandbox"
     docker_bin: str = "docker"
+    sandbox_image: str = "mini-swe-sandbox:local"
+    sandbox_read_only: bool = False
+    sandbox_network: bool = False
+    sandbox_auto_start: bool = False
     workspace_host_path: Path = Field(default_factory=lambda: Path.home() / "mcp-workspace")
     log_dir_host: Path = Field(default_factory=lambda: Path("./data/logs"))
+    trajectory_dir: Path | None = None
 
     max_concurrent_jobs: int = Field(default=4, ge=1, le=64)
     job_ttl_seconds: int = Field(default=3600, ge=1)
@@ -110,7 +117,7 @@ class Settings(BaseModel):
             return normalized
         raise ValueError("MCP_HOST must be a loopback address (for example 127.0.0.1)")
 
-    @field_validator("container_name", "docker_bin")
+    @field_validator("container_name", "docker_bin", "sandbox_image")
     @classmethod
     def _validate_non_empty(cls, value: str) -> str:
         value = value.strip()
@@ -153,8 +160,11 @@ class Settings(BaseModel):
         self.log_dir_host = self.log_dir_host.expanduser().resolve()
         self.oauth_state_path = self.oauth_state_path.expanduser().resolve()
         self.workspace_host_path = self.workspace_host_path.expanduser().resolve()
+        if self.trajectory_dir is not None:
+            self.trajectory_dir = self.trajectory_dir.expanduser().resolve()
 
-        self._validate_oauth()
+        if self.transport == "http":
+            self._validate_oauth()
         return self
 
     def _validate_oauth(self) -> None:
@@ -232,12 +242,43 @@ class Settings(BaseModel):
         return bool(self.oauth_static_client_id and self.oauth_static_client_secret and self.oauth_static_redirect_uris)
 
     @classmethod
+    def for_stdio(
+        cls,
+        *,
+        workspace: Path | str | None = None,
+        log_dir: Path | str | None = None,
+        container_name: str = "mini-swe-mcp-sandbox",
+        docker_bin: str = "docker",
+        sandbox_image: str = "mini-swe-sandbox:local",
+        sandbox_read_only: bool = False,
+        sandbox_network: bool = False,
+        sandbox_auto_start: bool = True,
+        trajectory_dir: Path | str | None = None,
+        **extra: Any,
+    ) -> Settings:
+        default_log = Path.home() / ".cache" / "mini-swe-mcp" / "logs"
+        return cls(
+            transport="stdio",
+            workspace_host_path=Path(workspace) if workspace is not None else (Path.home() / "mcp-workspace"),
+            log_dir_host=Path(log_dir) if log_dir is not None else default_log,
+            container_name=container_name,
+            docker_bin=docker_bin,
+            sandbox_image=sandbox_image,
+            sandbox_read_only=sandbox_read_only,
+            sandbox_network=sandbox_network,
+            sandbox_auto_start=sandbox_auto_start,
+            trajectory_dir=Path(trajectory_dir) if trajectory_dir is not None else None,
+            **extra,
+        )
+
+    @classmethod
     def from_env(
         cls,
         env: Mapping[str, str] | None = None,
         *,
         dotenv_path: Path | str | None = None,
         load_dotenv_file: bool = True,
+        transport: TransportMode | None = None,
     ) -> Settings:
         if env is None:
             if load_dotenv_file:
@@ -247,15 +288,27 @@ class Settings(BaseModel):
         else:
             source = env
 
+        resolved_transport = transport or (_unset(source.get("MCP_TRANSPORT")) or "http")
+        if resolved_transport not in {"http", "stdio"}:
+            raise ValueError("MCP_TRANSPORT must be 'http' or 'stdio'")
+
+        traj_raw = _unset(source.get("MINI_SWE_TRAJECTORY_DIR"))
+
         raw: dict[str, Any] = {
+            "transport": resolved_transport,
             "host": _unset(source.get("MCP_HOST")) or "127.0.0.1",
             "port": _read_int(source, "PORT", 8765),
             "container_name": _unset(source.get("CONTAINER_NAME")) or "mini-swe-mcp-sandbox",
             "docker_bin": _unset(source.get("DOCKER_BIN")) or "docker",
+            "sandbox_image": _unset(source.get("MINI_SWE_IMAGE")) or "mini-swe-sandbox:local",
+            "sandbox_read_only": _read_bool(source, "MINI_SWE_READ_ONLY", False),
+            "sandbox_network": _read_bool(source, "MINI_SWE_NETWORK", False),
+            "sandbox_auto_start": _read_bool(source, "MINI_SWE_AUTO_START", False),
             "workspace_host_path": Path(
                 _unset(source.get("WORKSPACE_HOST_PATH")) or (Path.home() / "mcp-workspace")
             ),
             "log_dir_host": Path(_unset(source.get("MINI_SWE_LOG_DIR")) or "./data/logs"),
+            "trajectory_dir": Path(traj_raw) if traj_raw else None,
             "max_concurrent_jobs": _read_int(source, "MAX_CONCURRENT_JOBS", 4),
             "job_ttl_seconds": _read_int(source, "JOB_TTL_SECONDS", 3600),
             "job_cleanup_interval_seconds": _read_int(source, "JOB_CLEANUP_INTERVAL_SECONDS", 60),

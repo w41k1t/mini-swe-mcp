@@ -4,22 +4,37 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mini-swe-mcp"
-version = "0.1.0"
-description = "Tool-only MCP coding harness with Docker isolation and Streamable HTTP"
+version = "0.2.0"
+description = "The mini-swe-agent philosophy, as a hardened 2-tool Docker MCP server (stdio + OAuth 2.1 Streamable HTTP)."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
 authors = [
   { name = "w41k1t" },
 ]
-keywords = ["mcp", "docker", "coding-agent", "oauth2", "streamable-http"]
+keywords = [
+  "mcp",
+  "model-context-protocol",
+  "mini-swe-agent",
+  "docker",
+  "sandbox",
+  "coding-agent",
+  "claude",
+  "cursor",
+  "gemini",
+  "oauth2",
+  "streamable-http",
+]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Build Tools",
+  "Topic :: Security",
 ]
 dependencies = [
   "mcp>=2.4,<3",
@@ -29,11 +44,18 @@ dependencies = [
   "python-dotenv>=1.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/w41k1t/mini-swe-mcp"
+Repository = "https://github.com/w41k1t/mini-swe-mcp"
+Issues = "https://github.com/w41k1t/mini-swe-mcp/issues"
+Changelog = "https://github.com/w41k1t/mini-swe-mcp/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
 dev = [
   "pytest>=8",
   "pytest-asyncio>=0.23",
   "httpx>=0.27",
+  "ruff>=0.7",
 ]
 
 [project.scripts]
@@ -49,3 +71,11 @@ testpaths = ["tests"]
 markers = [
   "e2e: tests that require the running Docker sandbox container",
 ]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+ignore = ["E501"]

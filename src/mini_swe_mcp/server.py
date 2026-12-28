@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 import posixpath
@@ -13,7 +14,7 @@ from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from . import __version__
+from ._version import __version__
 from .auth import (
     HostCheckMiddleware,
     LocalOAuthProvider,
@@ -36,11 +37,21 @@ from .jobs import (
     format_job_terminal,
     sanitize_job_id,
 )
-from .prompts import BASH_TOOL_DESCRIPTION, JOB_MANAGE_TOOL_DESCRIPTION, SERVER_INSTRUCTIONS
+from .prompts import (
+    BASH_TOOL_DESCRIPTION,
+    CODE_REVIEW_PROMPT_TEMPLATE,
+    DEBUG_FAILURE_PROMPT_TEMPLATE,
+    JOB_MANAGE_TOOL_DESCRIPTION,
+    SERVER_INSTRUCTIONS,
+    SWE_SOLVE_PROMPT_TEMPLATE,
+)
+from .sandbox import ensure_sandbox
+from .trajectories import TrajectoryRecorder
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_CWD = "/workspace"
+PROJECT_URL = "https://github.com/w41k1t/mini-swe-mcp"
 
 
 def validate_cwd(cwd: str | None) -> str:
@@ -69,27 +80,36 @@ def _lifespan(manager: JobManager):
     return lifespan
 
 
-def create_server_app(
-    settings: Settings | None = None,
+def create_mcp_server(
+    settings: Settings,
     *,
     runner: RunnerProtocol | None = None,
     job_manager: JobManager | None = None,
     provider: LocalOAuthProvider | None = None,
-) -> Any:
-    settings = settings or Settings.from_env()
-    provider = provider or LocalOAuthProvider(settings)
+    include_auth: bool = True,
+) -> tuple[MCPServer, JobManager, LocalOAuthProvider | None]:
+    active_provider: LocalOAuthProvider | None = None
+    auth_settings = None
+    if include_auth:
+        active_provider = provider or LocalOAuthProvider(settings)
+        auth_settings = build_auth_settings(settings)
+
     if job_manager is None:
         if runner is None:
             runner = DockerRunner(settings)
-        job_manager = JobManager(runner, settings)
+        recorder = TrajectoryRecorder(settings.trajectory_dir) if settings.trajectory_dir is not None else None
+        job_manager = JobManager(runner, settings, recorder=recorder)
     manager = job_manager
 
     mcp = MCPServer(
         name="mini-swe-mcp",
+        title="mini-swe-mcp",
+        description="Hardened 2-tool Docker MCP coding harness inspired by mini-swe-agent.",
         instructions=SERVER_INSTRUCTIONS,
+        website_url=PROJECT_URL,
         version=__version__,
-        auth_server_provider=provider,
-        auth=build_auth_settings(settings),
+        auth_server_provider=active_provider,
+        auth=auth_settings,
         lifespan=_lifespan(manager),
     )
 
@@ -177,6 +197,7 @@ def create_server_app(
             logger.exception("job_manage failed for action=%s job_id=%s", action, clean_job_id)
             return format_error(f"{type(exc).__name__}: {exc}", reason="internal_error")
 
+    # Strictly 2 tools in tools/list: bash and job_manage.
     mcp.add_tool(
         bash_tool,
         name="bash",
@@ -204,7 +225,88 @@ def create_server_app(
         structured_output=False,
     )
 
-    consent_handler = make_consent_handler(provider)
+    # Opt-in MCP Prompts (zero extra tool schema tokens; invoked explicitly by the user).
+    @mcp.prompt(
+        name="swe_solve",
+        title="mini-swe-agent solve workflow",
+        description="Disciplined explore -> reproduce -> minimal patch -> verify -> git diff workflow.",
+    )
+    def swe_solve_prompt(task: str, repo: str = "") -> str:
+        repo_section = f"\nTarget repository/path: {repo}\n" if repo.strip() else ""
+        return SWE_SOLVE_PROMPT_TEMPLATE.format(task=task.strip(), repo_section=repo_section)
+
+    @mcp.prompt(
+        name="code_review",
+        title="Read-only code review",
+        description="Security and correctness review with exact file:line citations (no file edits).",
+    )
+    def code_review_prompt(target: str = "git diff HEAD~1") -> str:
+        return CODE_REVIEW_PROMPT_TEMPLATE.format(target=target.strip() or "git diff HEAD~1")
+
+    @mcp.prompt(
+        name="debug_failure",
+        title="Debug failing tests or builds",
+        description="Reproduce and triage failures using bounded log slicing without flooding context.",
+    )
+    def debug_failure_prompt(symptom: str) -> str:
+        return DEBUG_FAILURE_PROMPT_TEMPLATE.format(symptom=symptom.strip())
+
+    # Read-only MCP Resource exposing sandbox posture without spending a bash call.
+    @mcp.resource(
+        "sandbox://info",
+        name="sandbox_info",
+        title="Sandbox posture and limits",
+        description="Current mini-swe-mcp sandbox configuration, limits, and active job counts.",
+        mime_type="application/json",
+    )
+    def sandbox_info_resource() -> str:
+        jobs = manager.list_jobs()
+        active_jobs = sum(1 for item in jobs if item.status == "running")
+        payload = {
+            "name": "mini-swe-mcp",
+            "version": __version__,
+            "transport": settings.transport,
+            "container_name": settings.container_name,
+            "workspace_read_only": settings.sandbox_read_only,
+            "network_enabled": settings.sandbox_network,
+            "tools": ["bash", "job_manage"],
+            "limits": {
+                "max_concurrent_jobs": settings.max_concurrent_jobs,
+                "output_max_chars": settings.max_output_chars,
+                "head_chars": settings.head_chars,
+                "tail_chars": settings.tail_chars,
+                "log_cap_bytes": settings.log_cap_bytes,
+                "job_ttl_seconds": settings.job_ttl_seconds,
+            },
+            "jobs": {
+                "active": active_jobs,
+                "visible": len(jobs),
+            },
+            "trajectory_recording": settings.trajectory_dir is not None,
+        }
+        return json.dumps(payload, indent=2)
+
+    return mcp, manager, active_provider
+
+
+def create_server_app(
+    settings: Settings | None = None,
+    *,
+    runner: RunnerProtocol | None = None,
+    job_manager: JobManager | None = None,
+    provider: LocalOAuthProvider | None = None,
+) -> Any:
+    settings = settings or Settings.from_env(transport="http")
+    mcp, _manager, active_provider = create_mcp_server(
+        settings,
+        runner=runner,
+        job_manager=job_manager,
+        provider=provider,
+        include_auth=True,
+    )
+    assert active_provider is not None
+
+    consent_handler = make_consent_handler(active_provider)
 
     @mcp.custom_route("/oauth/consent", methods=["GET", "POST"])
     async def oauth_consent(request: Request) -> Response:
@@ -212,7 +314,7 @@ def create_server_app(
 
     @mcp.custom_route("/healthz", methods=["GET"])
     async def healthz(_request: Request) -> Response:
-        return JSONResponse({"status": "ok"})
+        return JSONResponse({"status": "ok", "version": __version__})
 
     transport_security = build_transport_security(settings)
     starlette_app = mcp.streamable_http_app(
@@ -222,6 +324,35 @@ def create_server_app(
         host=settings.host,
     )
     return HostCheckMiddleware(starlette_app, transport_security.allowed_hosts)
+
+
+def run_http_server(settings: Settings) -> None:
+    if settings.sandbox_auto_start:
+        ensure_sandbox(settings)
+    app = create_server_app(settings)
+    uvicorn.run(
+        app,
+        host=settings.host,
+        port=settings.port,
+        log_level=os.environ.get("UVICORN_LOG_LEVEL", "info").lower(),
+    )
+
+
+def run_stdio_server(
+    settings: Settings,
+    *,
+    runner: RunnerProtocol | None = None,
+    job_manager: JobManager | None = None,
+) -> None:
+    if settings.sandbox_auto_start:
+        ensure_sandbox(settings)
+    mcp, _manager, _provider = create_mcp_server(
+        settings,
+        runner=runner,
+        job_manager=job_manager,
+        include_auth=False,
+    )
+    mcp.run(transport="stdio")
 
 
 def _format_settings_error(exc: Exception) -> str:
@@ -241,25 +372,10 @@ def _format_settings_error(exc: Exception) -> str:
     return type(exc).__name__
 
 
-def main() -> None:
-    logging.basicConfig(
-        level=os.environ.get("LOG_LEVEL", "INFO").upper(),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
-    try:
-        settings = Settings.from_env()
-    except Exception as exc:  # noqa: BLE001 - fail closed before binding the port
-        details = _format_settings_error(exc)
-        logger.error("Refusing to start mini-swe-mcp: invalid configuration: %s", details)
-        raise SystemExit(2) from exc
+def main(argv: list[str] | None = None) -> None:
+    from .cli import main as cli_main
 
-    app = create_server_app(settings)
-    uvicorn.run(
-        app,
-        host=settings.host,
-        port=settings.port,
-        log_level=os.environ.get("UVICORN_LOG_LEVEL", "info").lower(),
-    )
+    cli_main(argv)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from .config import Settings
+from .trajectories import TrajectoryRecorder
 from .truncation import StreamingOutputCapture
 
 logger = logging.getLogger(__name__)
@@ -176,9 +177,16 @@ def format_job_list(jobs: list[Job]) -> str:
 
 
 class JobManager:
-    def __init__(self, runner: RunnerProtocol, settings: Settings) -> None:
+    def __init__(
+        self,
+        runner: RunnerProtocol,
+        settings: Settings,
+        *,
+        recorder: TrajectoryRecorder | None = None,
+    ) -> None:
         self.runner = runner
         self.settings = settings
+        self.recorder = recorder
         self._jobs: dict[str, Job] = {}
         self._lock = asyncio.Lock()
         self._cleanup_task: asyncio.Task[None] | None = None
@@ -266,6 +274,8 @@ class JobManager:
             job.finished_at = time.time()
             job.finished_monotonic = time.monotonic()
             job.finished_event.set()
+            if self.recorder is not None:
+                self.recorder.record_job(job)
 
     def get_job(self, job_id: str) -> Job:
         job = self._jobs.get(job_id)

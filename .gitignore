@@ -5,6 +5,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 data/
+mcp-workspace/
 *.egg-info/
 dist/
 build/

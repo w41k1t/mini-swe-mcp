@@ -2,19 +2,63 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:
-  test:
+  lint-and-unit:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e '.[dev]'
+      - name: Lint (ruff)
+        if: matrix.python-version == '3.12'
+        run: ruff check src tests benchmarks
+      - name: Unit tests
+        run: pytest -q -m 'not e2e'
+      - name: Token overhead benchmark smoke test
+        if: matrix.python-version == '3.12'
+        run: python benchmarks/token_overhead.py --json
+
+  docker-e2e:
+    runs-on: ubuntu-latest
+    needs: lint-and-unit
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install
+      - name: Install package and dev dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e '.[dev]'
-      - name: Unit tests
-        run: pytest -q -m 'not e2e'
+      - name: Prepare workspace and logs directories
+        run: |
+          mkdir -p "$HOME/mcp-workspace" data/logs
+          chmod 700 data/logs
+      - name: Start hardened Docker sandbox
+        env:
+          WORKSPACE_HOST_PATH: ${{ github.workspace }}/e2e-workspace
+          MINI_SWE_LOG_DIR: ${{ github.workspace }}/data/logs
+        run: |
+          mkdir -p "$WORKSPACE_HOST_PATH"
+          MINI_SWE_UID="$(id -u)" MINI_SWE_GID="$(id -g)" docker compose up -d --build
+          docker compose ps
+      - name: Run Docker E2E tests
+        env:
+          WORKSPACE_HOST_PATH: ${{ github.workspace }}/e2e-workspace
+          MINI_SWE_LOG_DIR: ${{ github.workspace }}/data/logs
+        run: pytest -q -m e2e
+      - name: Tear down sandbox
+        if: always()
+        run: docker compose down -v
