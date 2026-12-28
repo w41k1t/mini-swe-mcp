@@ -51,7 +51,7 @@ Most coding MCP servers bloat your context with 20–40 bespoke schemas (`read_f
 git clone https://github.com/w41k1t/mini-swe-mcp.git
 cd mini-swe-mcp
 docker compose build          # or: docker pull ghcr.io/w41k1t/mini-swe-sandbox:latest
-pip install -e .              # or once published on PyPI: uvx mini-swe-mcp
+pip install -e .              # or once published on PyPI: uvx mini-swe-mcp stdio --workspace ~/mcp-workspace
 ```
 
 ### 2. Connect your favorite MCP client
@@ -125,7 +125,7 @@ src/app.py:42: return total + tax
 
 ### 4. Fail-Closed OAuth 2.1 for Remote HTTPS
 - Built-in OAuth 2.1 Authorization Server + Resource Server: **PKCE S256**, **Dynamic Client Registration (RFC 7591)** restricted by a fail-closed redirect host allowlist, **static client** support, `/revoke` (RFC 7009), and **non-rotating sliding refresh tokens** (Persistent Linking).
-- Tokens and auth codes are stored **SHA-256 hashed at rest** (`0600`). HTTP mode binds strictly to loopback (`127.0.0.1`), enforces `HostCheckMiddleware` (`421 Misdirected Request`) + FastMCP DNS rebinding protection, and refuses to start if secrets are weak or placeholders.
+- Tokens and auth codes are stored **SHA-256 hashed at rest** (`0600`). HTTP mode binds strictly to loopback (`127.0.0.1`), enforces `HostCheckMiddleware` (`421 Misdirected Request`) + MCP `TransportSecuritySettings` DNS rebinding protection, rate-limits DCR and consent password attempts, and refuses to start if secrets are weak or placeholders.
 
 ---
 
@@ -181,13 +181,13 @@ python benchmarks/token_overhead.py          # No Docker required
 python benchmarks/exec_latency.py --iterations 20
 ```
 
-Measured `tools/list` schema overhead (`python benchmarks/token_overhead.py`):
+Measured `tools/list` schema overhead (`python benchmarks/token_overhead.py`; `SERVER_INSTRUCTIONS` adds ~172 tokens, for ~1,370 total):
 
 | Server Surface | Tools | Schema Chars | Est. Schema Tokens |
 | --- | ---: | ---: | ---: |
-| **mini-swe-mcp** (`bash`, `job_manage`) | **2** | **4,792** | **~1,198** |
-| Minimal 20-tool coding MCP baseline | 20 | 13,199 | ~3,300 |
-| Typical multi-server MCP stack (30–50 tools) | 30–50 | 32,000–60,000+ | ~8,000–15,000+ |
+| **mini-swe-mcp** (`bash`, `job_manage`) *(measured)* | **2** | **4,792** | **~1,198** |
+| Minimal 20-tool coding MCP baseline *(measured)* | 20 | 13,199 | ~3,300 |
+| Multi-server MCP stack (30–50 tools) *(illustrative)* | 30–50 | ~32,000–60,000+ | ~8,000–15,000+ |
 
 ---
 

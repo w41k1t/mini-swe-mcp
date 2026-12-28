@@ -40,13 +40,13 @@ RUN apt-get update \
         ${EXTRA_APT_PACKAGES} \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid "${GID}" dev \
-    && useradd --uid "${UID}" --gid "${GID}" --create-home --shell /bin/bash dev \
-    && mkdir -p /workspace /tmp/mini-swe-logs /tmp/mini-swe-pids \
-    && chown "${UID}:${GID}" /workspace \
+    && (getent group "${GID}" >/dev/null || groupadd --gid "${GID}" dev) \
+    && (getent passwd "${UID}" >/dev/null || useradd --uid "${UID}" --gid "${GID}" --create-home --shell /bin/bash dev) \
+    && mkdir -p /workspace /tmp/mini-swe-logs /tmp/mini-swe-pids /home/dev \
+    && chown "${UID}:${GID}" /workspace /home/dev \
     && chmod 1777 /tmp
 
-USER dev
+USER ${UID}:${GID}
 WORKDIR /workspace
 RUN git config --global --add safe.directory '*'
 
@@ -54,6 +54,8 @@ RUN git config --global --add safe.directory '*'
 FROM ${NODE_IMAGE} AS node-runtime
 
 FROM base AS sandbox-node
+ARG UID=1000
+ARG GID=1000
 USER root
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-runtime /usr/local/lib/node_modules /usr/local/lib/node_modules
@@ -62,7 +64,7 @@ RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -sf /usr/local/lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
     && node --version \
     && npm --version
-USER dev
+USER ${UID}:${GID}
 CMD ["sleep", "infinity"]
 
 # Default generic target (kept last so plain `docker build .` stays lightweight).

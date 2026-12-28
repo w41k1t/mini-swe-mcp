@@ -215,6 +215,16 @@ class JobManager:
         active_ids = [job_id for job_id, job in self._jobs.items() if job.status == "running"]
         if active_ids:
             await asyncio.gather(*(self.cancel(job_id) for job_id in active_ids), return_exceptions=True)
+        # Ensure any task that timed out during graceful cancel is forcibly cancelled and awaited.
+        lingering = [
+            job.task
+            for job in self._jobs.values()
+            if job.task is not None and not job.task.done()
+        ]
+        for task in lingering:
+            task.cancel()
+        if lingering:
+            await asyncio.gather(*lingering, return_exceptions=True)
         self._started = False
 
     def _new_job(self, command: str, cwd: str, timeout_seconds: int) -> Job:
@@ -346,9 +356,12 @@ class JobManager:
     async def _cleanup_orphan_files(self) -> None:
         ttl = self.settings.job_ttl_seconds
         cutoff = time.time() - ttl
+        tracked_ids = set(self._jobs.keys())
         log_dir = self.settings.log_dir_host
         if log_dir.exists():
             for path in log_dir.glob("*.log"):
+                if path.stem in tracked_ids:
+                    continue
                 try:
                     if path.stat().st_mtime < cutoff:
                         path.unlink(missing_ok=True)

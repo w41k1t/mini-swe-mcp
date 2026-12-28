@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from dotenv import load_dotenv
+
 from ._version import __version__
 from .config import Settings
 from .docker_runner import DockerRunner
@@ -35,6 +37,15 @@ logger = logging.getLogger(__name__)
 _SUBCOMMANDS = {"serve", "stdio", "init", "doctor", "sandbox", "traj"}
 
 
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
 def _configure_logging(*, to_stderr: bool = False) -> None:
     level = os.environ.get("LOG_LEVEL", "INFO").upper()
     kwargs: dict[str, Any] = {
@@ -50,6 +61,19 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     _configure_logging()
     try:
         settings = Settings.from_env(transport="http")
+        overrides: dict[str, Any] = {}
+        if args.host is not None:
+            overrides["host"] = args.host
+        if args.port is not None:
+            overrides["port"] = args.port
+        if args.auto_start:
+            overrides["sandbox_auto_start"] = True
+        if args.traj_dir is not None:
+            overrides["trajectory_dir"] = Path(args.traj_dir)
+        if overrides:
+            merged = settings.model_dump()
+            merged.update(overrides)
+            settings = Settings.model_validate(merged)
     except Exception as exc:  # noqa: BLE001 - fail closed before binding the port
         details = _format_settings_error(exc)
         logger.error("Refusing to start mini-swe-mcp HTTP server: invalid configuration: %s", details)
@@ -63,19 +87,6 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         )
         return 2
 
-    overrides: dict[str, Any] = {}
-    if args.host:
-        overrides["host"] = args.host
-    if args.port:
-        overrides["port"] = args.port
-    if args.auto_start:
-        overrides["sandbox_auto_start"] = True
-    if args.traj_dir:
-        overrides["trajectory_dir"] = Path(args.traj_dir)
-    if overrides:
-        settings = settings.model_copy(update=overrides)
-        settings = Settings.model_validate(settings.model_dump())
-
     try:
         run_http_server(settings)
     except (SandboxError, WorkspaceSafetyError) as exc:
@@ -88,17 +99,23 @@ def _cmd_stdio(args: argparse.Namespace) -> int:
     # In stdio transport, stdout is exclusively reserved for JSON-RPC frames.
     _configure_logging(to_stderr=True)
     try:
-        workspace = Path(args.workspace).expanduser().resolve() if args.workspace else None
-        log_dir = Path(args.log_dir).expanduser().resolve() if args.log_dir else None
-        traj_dir = Path(args.traj_dir).expanduser().resolve() if args.traj_dir else None
+        workspace_raw = args.workspace or os.environ.get("WORKSPACE_HOST_PATH")
+        log_dir_raw = args.log_dir or os.environ.get("MINI_SWE_LOG_DIR")
+        traj_dir_raw = args.traj_dir or os.environ.get("MINI_SWE_TRAJECTORY_DIR")
+        read_only = args.read_only or _env_bool("MINI_SWE_READ_ONLY", False)
+        network = args.net or _env_bool("MINI_SWE_NETWORK", False)
+
+        workspace = Path(workspace_raw).expanduser().resolve() if workspace_raw else None
+        log_dir = Path(log_dir_raw).expanduser().resolve() if log_dir_raw else None
+        traj_dir = Path(traj_dir_raw).expanduser().resolve() if traj_dir_raw else None
         settings = Settings.for_stdio(
             workspace=workspace,
             log_dir=log_dir,
-            container_name=args.container,
-            docker_bin=args.docker_bin,
-            sandbox_image=args.image,
-            sandbox_read_only=args.read_only,
-            sandbox_network=args.net,
+            container_name=args.container or os.environ.get("CONTAINER_NAME") or "mini-swe-mcp-sandbox",
+            docker_bin=args.docker_bin or os.environ.get("DOCKER_BIN") or "docker",
+            sandbox_image=args.image or os.environ.get("MINI_SWE_IMAGE") or DEFAULT_LOCAL_IMAGE,
+            sandbox_read_only=read_only,
+            sandbox_network=network,
             sandbox_auto_start=not args.no_auto_start,
             trajectory_dir=traj_dir,
         )
@@ -132,15 +149,30 @@ def _cmd_init(args: argparse.Namespace) -> int:
         dcr_enabled = not args.static_client
     else:
         print("mini-swe-mcp setup wizard\n")
-        workspace = _prompt_with_default("Workspace host directory (only repos to expose)", args.workspace or default_workspace)
-        issuer = _prompt_with_default("Public HTTPS OAuth issuer URL (for remote HTTP/Gemini/ChatGPT)", args.issuer or default_issuer)
-        dcr_answer = _prompt_with_default("Enable Dynamic Client Registration (recommended for Gemini App)? (yes/no)", "yes")
+        workspace = _prompt_with_default(
+            "Workspace host directory (only repos to expose)", args.workspace or default_workspace
+        )
+        issuer = _prompt_with_default(
+            "Public HTTPS OAuth issuer URL (for remote HTTP/Gemini/ChatGPT)", args.issuer or default_issuer
+        )
+        dcr_answer = _prompt_with_default(
+            "Enable Dynamic Client Registration (recommended for Gemini App)? (yes/no)", "yes"
+        )
         dcr_enabled = dcr_answer.lower() in {"y", "yes", "true", "1"}
+
+    try:
+        warnings = validate_workspace_path(workspace, must_exist=False)
+    except WorkspaceSafetyError as exc:
+        print(f"Invalid workspace path: {exc}", file=sys.stderr)
+        return 1
+    for warning in warnings:
+        print(f"Warning: {warning}", file=sys.stderr)
 
     issuer = issuer.rstrip("/")
     resource = f"{issuer}/mcp"
     approval_password = secrets.token_urlsafe(24)
     static_secret = secrets.token_urlsafe(48)
+    resolved_workspace = Path(workspace).expanduser().resolve()
 
     lines = [
         "# Generated by `mini-swe-mcp init`",
@@ -151,7 +183,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
         "LOG_LEVEL=INFO",
         "",
         "# Sandbox workspace & logs",
-        f"WORKSPACE_HOST_PATH={Path(workspace).expanduser().resolve()}",
+        f"WORKSPACE_HOST_PATH={resolved_workspace}",
         f"MINI_SWE_LOG_DIR={default_log_dir}",
         f"MINI_SWE_UID={uid}",
         f"MINI_SWE_GID={gid}",
@@ -185,18 +217,29 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(output_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+    handle = None
+    try:
+        os.fchmod(fd, 0o600)
+        handle = os.fdopen(fd, "w", encoding="utf-8")
+    except Exception:
+        if handle is None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        raise
+    with handle:
         handle.write("\n".join(lines) + "\n")
-    os.chmod(output_path, 0o600)
+        handle.flush()
 
-    Path(workspace).expanduser().resolve().mkdir(parents=True, exist_ok=True)
+    resolved_workspace.mkdir(parents=True, exist_ok=True)
     Path(default_log_dir).mkdir(parents=True, exist_ok=True, mode=0o700)
 
     print(f"Wrote {output_path} (mode 0600)")
     print(f"Detected UID:GID = {uid}:{gid}")
     print("\nNext steps:")
     print("  1. Local clients (Claude Desktop / Claude Code / Cursor / VS Code):")
-    print(f"       mini-swe-mcp stdio --workspace {Path(workspace).expanduser().resolve()}")
+    print(f"       mini-swe-mcp stdio --workspace {resolved_workspace}")
     print("  2. Remote HTTP + OAuth 2.1 (Gemini App / ChatGPT):")
     print("       docker compose up -d --build")
     print("       mini-swe-mcp doctor")
@@ -205,6 +248,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
+    load_dotenv(Path.cwd() / ".env", override=False)
     checks: list[dict[str, str]] = []
 
     def add(name: str, status: str, detail: str) -> None:
@@ -239,15 +283,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     status = inspect_container(docker_bin, container_name) if resolved_bin else None
     if status and status.exists and status.running:
         add("sandbox_container", "pass", f"{container_name} is running ({status.image})")
-        hardening_issues: list[str] = []
-        if not status.read_only_rootfs:
-            hardening_issues.append("read_only rootfs disabled")
-        if not status.has_all_caps_dropped:
-            hardening_issues.append("cap_drop=ALL missing")
-        if not status.has_no_new_privileges:
-            hardening_issues.append("no-new-privileges missing")
-        if status.user in {None, "", "0", "0:0", "root"}:
-            hardening_issues.append("running as root")
+        hardening_issues = status.hardening_issues()
         if hardening_issues:
             add("sandbox_hardening", "warn", "; ".join(hardening_issues))
         else:
@@ -274,16 +310,12 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             add("workspace_safety", "fail", str(exc))
 
     # 5. Config & log mount probe
+    probe_settings: Settings | None = None
     if args.mode in {"auto", "http"}:
         try:
             http_settings = Settings.from_env(transport="http")
             add("oauth_http_config", "pass", f"issuer={http_settings.oauth_issuer_url}")
-            if status and status.running:
-                try:
-                    asyncio.run(DockerRunner(http_settings).check_ready())
-                    add("log_mount_probe", "pass", f"container can read 0600 logs from {http_settings.log_dir_host}")
-                except Exception as exc:  # noqa: BLE001
-                    add("log_mount_probe", "fail", str(exc))
+            probe_settings = http_settings
         except Exception as exc:  # noqa: BLE001
             level = "fail" if args.mode == "http" else "warn"
             add(
@@ -291,8 +323,27 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
                 level,
                 f"not configured for remote HTTP ({_format_settings_error(exc)}); local `stdio` mode still works",
             )
-    elif args.mode == "stdio":
+    if args.mode == "stdio":
         add("stdio_config", "pass", "stdio mode requires no OAuth configuration")
+
+    if probe_settings is None and status and status.running:
+        log_dir_env = os.environ.get("MINI_SWE_LOG_DIR")
+        log_dir = Path(log_dir_env) if log_dir_env else (status.log_dir_source or None)
+        probe_settings = Settings.for_stdio(
+            workspace=Path(ws_raw) if ws_raw else (status.workspace_source or None),
+            log_dir=log_dir,
+            container_name=container_name,
+            docker_bin=docker_bin,
+            sandbox_image=image_name,
+            sandbox_auto_start=False,
+        )
+
+    if probe_settings is not None and status and status.running:
+        try:
+            asyncio.run(DockerRunner(probe_settings).check_ready())
+            add("log_mount_probe", "pass", f"container can read 0600 logs from {probe_settings.log_dir_host}")
+        except Exception as exc:  # noqa: BLE001
+            add("log_mount_probe", "fail", str(exc))
 
     has_fail = any(item["status"] == "fail" for item in checks)
     if args.json:
@@ -307,8 +358,10 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
 def _cmd_sandbox(args: argparse.Namespace) -> int:
     _configure_logging()
-    docker_bin = args.docker_bin
-    container = args.container
+    load_dotenv(Path.cwd() / ".env", override=False)
+    docker_bin = args.docker_bin or os.environ.get("DOCKER_BIN") or "docker"
+    container = args.container or os.environ.get("CONTAINER_NAME") or "mini-swe-mcp-sandbox"
+    image = args.image or os.environ.get("MINI_SWE_IMAGE") or DEFAULT_LOCAL_IMAGE
 
     try:
         if args.sandbox_action == "status":
@@ -342,14 +395,16 @@ def _cmd_sandbox(args: argparse.Namespace) -> int:
             return 0
 
         if args.sandbox_action in {"up", "reset"}:
+            ws_raw = args.workspace or os.environ.get("WORKSPACE_HOST_PATH")
+            log_raw = args.log_dir or os.environ.get("MINI_SWE_LOG_DIR")
             settings = Settings.for_stdio(
-                workspace=Path(args.workspace).expanduser().resolve() if args.workspace else None,
-                log_dir=Path(args.log_dir).expanduser().resolve() if args.log_dir else None,
+                workspace=Path(ws_raw).expanduser().resolve() if ws_raw else None,
+                log_dir=Path(log_raw).expanduser().resolve() if log_raw else None,
                 container_name=container,
                 docker_bin=docker_bin,
-                sandbox_image=args.image,
-                sandbox_read_only=args.read_only,
-                sandbox_network=args.net,
+                sandbox_image=image,
+                sandbox_read_only=args.read_only or _env_bool("MINI_SWE_READ_ONLY", False),
+                sandbox_network=args.net or _env_bool("MINI_SWE_NETWORK", False),
                 sandbox_auto_start=True,
             )
             status = ensure_sandbox(settings, recreate=(args.sandbox_action == "reset"))
@@ -402,13 +457,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     # stdio
     stdio = sub.add_parser("stdio", help="Run local stdio MCP server (Claude Desktop, Claude Code, Cursor, VS Code).")
-    stdio.add_argument("--workspace", help="Host directory to mount at /workspace (default ~/mcp-workspace).")
+    stdio.add_argument("--workspace", help="Host directory to mount at /workspace (default WORKSPACE_HOST_PATH or ~/mcp-workspace).")
     stdio.add_argument("--log-dir", help="Host directory for full job logs mounted read-only in container.")
-    stdio.add_argument("--container", default=os.environ.get("CONTAINER_NAME") or "mini-swe-mcp-sandbox")
-    stdio.add_argument("--image", default=os.environ.get("MINI_SWE_IMAGE") or DEFAULT_LOCAL_IMAGE)
-    stdio.add_argument("--docker-bin", default=os.environ.get("DOCKER_BIN") or "docker")
+    stdio.add_argument("--container", help="Sandbox container name (default CONTAINER_NAME or mini-swe-mcp-sandbox).")
+    stdio.add_argument("--image", help="Sandbox image (default MINI_SWE_IMAGE or mini-swe-sandbox:local).")
+    stdio.add_argument("--docker-bin", help="Container runtime binary: docker or podman (default DOCKER_BIN or docker).")
     stdio.add_argument("--read-only", action="store_true", help="Mount /workspace read-only (safe review mode).")
-    stdio.add_argument("--net", action="store_true", help="Enable container bridge networking (default: none).")
+    stdio.add_argument("--net", action="store_true", help="Enable container networking (default: none).")
     stdio.add_argument("--no-auto-start", action="store_true", help="Require sandbox container to already be running.")
     stdio.add_argument("--traj-dir", help="Optional directory to record JSONL command trajectories.")
     stdio.set_defaults(func=_cmd_stdio)
@@ -438,11 +493,11 @@ def build_parser() -> argparse.ArgumentParser:
     sb.add_argument("sandbox_action", choices=("up", "down", "reset", "status", "shell"))
     sb.add_argument("--workspace", help="Host workspace directory (for up/reset).")
     sb.add_argument("--log-dir", help="Host log directory (for up/reset).")
-    sb.add_argument("--container", default=os.environ.get("CONTAINER_NAME") or "mini-swe-mcp-sandbox")
-    sb.add_argument("--image", default=os.environ.get("MINI_SWE_IMAGE") or DEFAULT_LOCAL_IMAGE)
-    sb.add_argument("--docker-bin", default=os.environ.get("DOCKER_BIN") or "docker")
+    sb.add_argument("--container", help="Sandbox container name.")
+    sb.add_argument("--image", help="Sandbox image.")
+    sb.add_argument("--docker-bin", help="Container runtime binary (docker or podman).")
     sb.add_argument("--read-only", action="store_true", help="Mount /workspace read-only.")
-    sb.add_argument("--net", action="store_true", help="Enable container bridge networking.")
+    sb.add_argument("--net", action="store_true", help="Enable container networking.")
     sb.add_argument("--remove", action="store_true", help="Remove container on `down`.")
     sb.set_defaults(func=_cmd_sandbox)
 

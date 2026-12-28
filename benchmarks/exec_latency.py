@@ -15,6 +15,7 @@ import statistics
 import subprocess
 import time
 
+from mini_swe_mcp.docker_runner import LAUNCH_SCRIPT
 from mini_swe_mcp.sandbox import DEFAULT_LOCAL_IMAGE, current_uid_gid, inspect_container, resolve_sandbox_image
 
 
@@ -66,6 +67,9 @@ def main() -> None:
         args.container,
         "/bin/bash",
         "-c",
+        LAUNCH_SCRIPT,
+        "mini-swe-launch",
+        "/tmp/mini-swe-pids/bench.pgid",
         "echo ok",
     ]
     cold_argv = [
@@ -84,10 +88,14 @@ def main() -> None:
         "ALL",
         "--security-opt",
         "no-new-privileges:true",
+        "--memory",
+        "4g",
+        "--cpus",
+        "2.0",
         "--pids-limit",
         "256",
         "--tmpfs",
-        "/tmp:size=256m,mode=1777",
+        "/tmp:size=256m,mode=1777,nosuid,nodev",
         image,
         "/bin/bash",
         "-c",

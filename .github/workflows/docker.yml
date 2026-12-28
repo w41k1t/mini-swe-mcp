@@ -38,7 +38,8 @@ jobs:
         id: meta
         shell: bash
         run: |
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER}/mini-swe-sandbox"
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          IMAGE="ghcr.io/${OWNER}/mini-swe-sandbox"
           SUFFIX="${{ matrix.tag_suffix }}"
           TAGS="${IMAGE}:latest${SUFFIX}"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then

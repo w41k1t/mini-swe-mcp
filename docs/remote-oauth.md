@@ -30,7 +30,7 @@ The server refuses to start if:
 
 ## 2. `cloudflared` Named Tunnel & `httpHostHeader` (Preventing `421`)
 
-`mini-swe-mcp` enables FastMCP `TransportSecuritySettings` (DNS rebinding protection) **and** wraps the ASGI app with `HostCheckMiddleware`. Allowed `Host` values automatically include loopback (`127.0.0.1:*`, `localhost:*`, `[::1]:*`), the `OAUTH_ISSUER_URL` hostname, and any extra `MCP_ALLOWED_HOSTS`.
+`mini-swe-mcp` enables MCP `TransportSecuritySettings` (DNS rebinding protection) **and** wraps the ASGI app with `HostCheckMiddleware`. Allowed `Host` values automatically include loopback (`127.0.0.1`, `127.0.0.1:*`, `localhost`, `localhost:*`, `[::1]`, `[::1]:*`), the `OAUTH_ISSUER_URL` hostname, and any extra `MCP_ALLOWED_HOSTS`.
 
 Configure `httpHostHeader` in `~/.cloudflared/config.yml` so Cloudflare forwards your public hostname:
 

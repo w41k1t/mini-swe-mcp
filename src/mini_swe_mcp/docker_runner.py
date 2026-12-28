@@ -100,7 +100,7 @@ class DockerRunner:
         self.settings = settings
         self.container = settings.container_name
         self.docker_bin = settings.docker_bin
-        self._kill_lock = asyncio.Lock()
+        self._kill_locks: dict[str, asyncio.Lock] = {}
 
     async def _run_control(self, args: list[str], timeout: float = 10.0) -> tuple[int, str, str]:
         proc = await asyncio.create_subprocess_exec(
@@ -243,10 +243,10 @@ class DockerRunner:
                     reason = "completed"
                     break
                 wait_set: set[asyncio.Task[object]] = {cancel_wait}
-                if process_wait.done():
-                    wait_set.add(pump_task)
-                else:
+                if not process_wait.done():
                     wait_set.add(process_wait)
+                if not pump_task.done():
+                    wait_set.add(pump_task)
                 done, _ = await asyncio.wait(
                     wait_set,
                     timeout=max(0.0, deadline - now),
@@ -255,6 +255,8 @@ class DockerRunner:
                 if cancel_wait in done:
                     reason = "cancelled"
                     break
+                if pump_task in done and pump_task.exception() is not None:
+                    raise pump_task.exception()  # type: ignore[misc]
                 if not done:
                     reason = "timeout"
                     break
@@ -383,54 +385,59 @@ class DockerRunner:
 
     async def _terminate_job(self, job_id: str) -> None:
         pgid_path = f"{CONTAINER_PID_DIR}/{job_id}.pgid"
-        async with self._kill_lock:
-            pgid = await self._read_pgid(pgid_path)
-            if pgid is None:
-                # The wrapper may still be starting; wait briefly for the pgid file.
-                loop = asyncio.get_running_loop()
-                deadline = loop.time() + 2.0
-                while pgid is None and loop.time() < deadline:
-                    await asyncio.sleep(0.05)
-                    pgid = await self._read_pgid(pgid_path)
+        lock = self._kill_locks.setdefault(job_id, asyncio.Lock())
+        try:
+            async with lock:
+                pgid = await self._read_pgid(pgid_path)
+                if pgid is None:
+                    # The wrapper may still be starting; wait briefly for the pgid file.
+                    loop = asyncio.get_running_loop()
+                    deadline = loop.time() + 2.0
+                    while pgid is None and loop.time() < deadline:
+                        await asyncio.sleep(0.05)
+                        pgid = await self._read_pgid(pgid_path)
 
-            if pgid is not None:
-                await self._signal_pgid(pgid, "TERM")
-            await self._env_scan(job_id, "term")
-
-            alive = False
-            loop = asyncio.get_running_loop()
-            deadline = loop.time() + 3.0
-            while True:
-                group_alive = pgid is not None and await self._pgid_alive(pgid)
-                env_alive = False if group_alive else (await self._env_scan(job_id, "count")) > 0
-                alive = group_alive or env_alive
-                if not alive or loop.time() >= deadline:
-                    break
-                await asyncio.sleep(0.15)
-
-            if alive:
                 if pgid is not None:
-                    await self._signal_pgid(pgid, "KILL")
-                await self._env_scan(job_id, "kill")
-                # Give SIGKILL a brief moment to take effect before returning.
-                finish = loop.time() + 1.0
-                while loop.time() < finish:
-                    if pgid is not None and await self._pgid_alive(pgid):
-                        await asyncio.sleep(0.05)
-                        continue
-                    if (await self._env_scan(job_id, "count")) > 0:
-                        await asyncio.sleep(0.05)
-                        continue
-                    break
-            else:
-                # Always perform a post-group cleanup sweep to catch detached env-tagged
-                # processes that may ignore TERM; this is a no-op if none remain.
-                await self._env_scan(job_id, "kill")
+                    await self._signal_pgid(pgid, "TERM")
+                await self._env_scan(job_id, "term")
 
-            try:
-                await self._run_control(["exec", self.container, "rm", "-f", pgid_path], timeout=5.0)
-            except Exception:  # noqa: BLE001
-                pass
+                alive = False
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + 3.0
+                while True:
+                    group_alive = pgid is not None and await self._pgid_alive(pgid)
+                    env_alive = False if group_alive else (await self._env_scan(job_id, "count")) > 0
+                    alive = group_alive or env_alive
+                    if not alive or loop.time() >= deadline:
+                        break
+                    await asyncio.sleep(0.15)
+
+                if alive:
+                    if pgid is not None:
+                        await self._signal_pgid(pgid, "KILL")
+                    await self._env_scan(job_id, "kill")
+                    # Give SIGKILL a brief moment to take effect before returning.
+                    finish = loop.time() + 1.0
+                    while loop.time() < finish:
+                        if pgid is not None and await self._pgid_alive(pgid):
+                            await asyncio.sleep(0.05)
+                            continue
+                        if (await self._env_scan(job_id, "count")) > 0:
+                            await asyncio.sleep(0.05)
+                            continue
+                        break
+                else:
+                    # Always perform a post-group cleanup sweep to catch detached env-tagged
+                    # processes that may ignore TERM; this is a no-op if none remain.
+                    await self._env_scan(job_id, "kill")
+
+                try:
+                    await self._run_control(["exec", self.container, "rm", "-f", pgid_path], timeout=5.0)
+                except Exception:  # noqa: BLE001
+                    pass
+        finally:
+            if not lock.locked():
+                self._kill_locks.pop(job_id, None)
 
     async def cleanup_container_files(self, job_id: str) -> None:
         script = 'rm -f -- "$1" 2>/dev/null; rm -f -- "$2" 2>/dev/null; true'
@@ -452,7 +459,10 @@ class DockerRunner:
             logger.debug("Container cleanup failed for %s", job_id, exc_info=True)
 
     async def cleanup_container_orphans(self, ttl_seconds: int) -> None:
-        minutes = max(1, ttl_seconds // 60)
+        # Never prune .pgid files younger than the max bash timeout (900s) + 60s buffer,
+        # so live running jobs are safe even when JOB_TTL_SECONDS is small.
+        safe_age_seconds = max(ttl_seconds, 960)
+        minutes = max(1, safe_age_seconds // 60)
         script = (
             'find /tmp/mini-swe-pids -maxdepth 1 -type f -name "*.pgid" '
             f'-mmin +{minutes} -delete 2>/dev/null || true'

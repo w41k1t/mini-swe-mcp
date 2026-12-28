@@ -30,6 +30,8 @@ def truncate_output(
     log_path: str | None = None,
 ) -> TruncationResult:
     """Keep the full output up to max_chars; otherwise keep a fixed head and tail."""
+    if head_chars < 1 or tail_chars < 1:
+        raise ValueError("head_chars and tail_chars must be positive")
     if max_chars < head_chars + tail_chars:
         raise ValueError("max_chars must be at least head_chars + tail_chars")
     total = len(text)
@@ -55,6 +57,8 @@ class StreamingOutputCapture:
         head_chars: int = 5000,
         tail_chars: int = 5000,
     ) -> None:
+        if head_chars < 1 or tail_chars < 1:
+            raise ValueError("head_chars and tail_chars must be positive")
         if max_chars < head_chars + tail_chars:
             raise ValueError("max_chars must be at least head_chars + tail_chars")
         self.max_chars = max_chars

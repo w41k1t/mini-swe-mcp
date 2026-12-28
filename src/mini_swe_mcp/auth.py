@@ -10,6 +10,7 @@ import os
 import secrets
 import tempfile
 import time
+from collections import deque
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -42,6 +43,13 @@ SCOPE = "mcp"
 OWNER_SUBJECT = "owner"
 AUTH_CODE_TTL_SECONDS = 300
 CONSENT_TTL_SECONDS = 600
+MAX_DCR_CLIENTS = 64
+MAX_PENDING_AUTH = 256
+MAX_CONSENT_FAILURES_PER_REQUEST = 5
+GLOBAL_CONSENT_FAILURE_LIMIT = 20
+GLOBAL_CONSENT_FAILURE_WINDOW_SECONDS = 300
+DCR_RATE_LIMIT = 20
+DCR_RATE_WINDOW_SECONDS = 60
 
 
 def _hash_token(token: str) -> str:
@@ -92,7 +100,7 @@ def build_transport_security(settings: Settings) -> TransportSecuritySettings:
     hostname = issuer.hostname or ""
     scheme = issuer.scheme or "https"
     netloc = issuer.netloc
-    allowed_hosts = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
+    allowed_hosts = ["127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*", "[::1]", "[::1]:*"]
     if netloc:
         allowed_hosts.append(netloc)
     if hostname:
@@ -188,6 +196,7 @@ class PendingAuthorization:
     state: str | None
     resource: str
     expires_at: float
+    failed_attempts: int = 0
 
 
 class LocalOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken, AccessToken]):
@@ -203,6 +212,13 @@ class LocalOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Ref
         self.static_client = self._build_static_client()
         self._lock = asyncio.Lock()
         self._pending: dict[str, PendingAuthorization] = {}
+        self._dcr_timestamps: deque[float] = deque()
+        self._consent_failure_timestamps: deque[float] = deque()
+        self.max_dcr_clients = MAX_DCR_CLIENTS
+        self.max_pending_auth = MAX_PENDING_AUTH
+        self.max_consent_failures_per_request = MAX_CONSENT_FAILURES_PER_REQUEST
+        self.global_consent_failure_limit = GLOBAL_CONSENT_FAILURE_LIMIT
+        self.dcr_rate_limit = DCR_RATE_LIMIT
 
     def _build_static_client(self) -> OAuthClientInformationFull | None:
         if not self.settings.has_static_oauth_client:
@@ -290,11 +306,26 @@ class LocalOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Ref
                 error_description=f"Only the {SCOPE!r} scope is supported",
             )
         async with self._lock:
+            now = time.monotonic()
+            cutoff = now - DCR_RATE_WINDOW_SECONDS
+            while self._dcr_timestamps and self._dcr_timestamps[0] < cutoff:
+                self._dcr_timestamps.popleft()
+            if len(self._dcr_timestamps) >= self.dcr_rate_limit:
+                raise RegistrationError(
+                    error="invalid_client_metadata",
+                    error_description="Too many registration requests; retry later",
+                )
+            if len(self.store.data["clients"]) >= self.max_dcr_clients:
+                raise RegistrationError(
+                    error="invalid_client_metadata",
+                    error_description="Maximum number of registered clients reached",
+                )
             if client_info.client_id in self.store.data["clients"]:
                 raise RegistrationError(
                     error="invalid_client_metadata",
                     error_description="client_id already exists",
                 )
+            self._dcr_timestamps.append(now)
             self.store.data["clients"][client_info.client_id] = client_info.model_dump(mode="json")
             self._save_locked()
 
@@ -324,6 +355,11 @@ class LocalOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Ref
             for key, old in list(self._pending.items()):
                 if old.expires_at <= now:
                     del self._pending[key]
+            if len(self._pending) >= self.max_pending_auth:
+                raise AuthorizeError(
+                    error="temporarily_unavailable",
+                    error_description="Too many pending authorization requests; retry later",
+                )
             self._pending[pending.request_id] = pending
         consent_url = f"{self.issuer_url}/oauth/consent"
         return f"{consent_url}?{urlencode({'request_id': pending.request_id})}"
@@ -341,6 +377,45 @@ class LocalOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Ref
     def verify_approval_password(self, candidate: str) -> bool:
         expected = self.settings.oauth_approval_password or ""
         return bool(expected) and hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
+
+    def _prune_consent_failures_locked(self, now_mono: float) -> None:
+        cutoff = now_mono - GLOBAL_CONSENT_FAILURE_WINDOW_SECONDS
+        while self._consent_failure_timestamps and self._consent_failure_timestamps[0] < cutoff:
+            self._consent_failure_timestamps.popleft()
+
+    async def is_consent_rate_limited(self) -> bool:
+        async with self._lock:
+            self._prune_consent_failures_locked(time.monotonic())
+            return len(self._consent_failure_timestamps) >= self.global_consent_failure_limit
+
+    async def record_consent_failure(self, request_id: str) -> tuple[bool, bool]:
+        """Record a failed consent password attempt.
+
+        Returns (request_invalidated, globally_rate_limited).
+        """
+        async with self._lock:
+            now_mono = time.monotonic()
+            self._prune_consent_failures_locked(now_mono)
+            self._consent_failure_timestamps.append(now_mono)
+            globally_limited = len(self._consent_failure_timestamps) >= self.global_consent_failure_limit
+            pending = self._pending.get(request_id)
+            invalidated = False
+            if pending is not None:
+                pending.failed_attempts += 1
+                if pending.failed_attempts >= self.max_consent_failures_per_request:
+                    self._pending.pop(request_id, None)
+                    invalidated = True
+            return invalidated, globally_limited
+
+    def is_valid_consent_origin(self, origin: str | None) -> bool:
+        if not origin:
+            return True
+        parsed_origin = urlsplit(origin)
+        parsed_issuer = urlsplit(self.issuer_url)
+        return (
+            parsed_origin.scheme.lower() == parsed_issuer.scheme.lower()
+            and parsed_origin.netloc.lower() == parsed_issuer.netloc.lower()
+        )
 
     async def complete_authorization(self, request_id: str) -> str | None:
         now = time.time()
@@ -360,7 +435,7 @@ class LocalOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Ref
                 resource=pending.resource,
                 subject=OWNER_SUBJECT,
             )
-            self.store.data["auth_codes"][_hash_token(code)] = auth_code.model_dump(mode="json")
+            self.store.data["auth_codes"][_hash_token(code)] = auth_code.model_dump(mode="json", exclude={"code"})
             self._save_locked()
         query: dict[str, str] = {"code": code}
         if pending.state is not None:
@@ -620,6 +695,14 @@ def make_consent_handler(provider: LocalOAuthProvider):
                 )
             return _render_consent_page(pending)
 
+        origin = request.headers.get("origin")
+        if origin is not None and not provider.is_valid_consent_origin(origin):
+            return HTMLResponse(
+                "<h1>Cross-origin consent submission rejected</h1>",
+                status_code=403,
+                headers=_CONSENT_HEADERS,
+            )
+
         try:
             form = await request.form()
         except Exception:  # noqa: BLE001
@@ -640,8 +723,27 @@ def make_consent_handler(provider: LocalOAuthProvider):
             return RedirectResponse(url=redirect_url, status_code=302, headers=_CONSENT_HEADERS)
         if decision != "approve":
             return _render_consent_page(pending, error="Invalid decision.", status_code=400)
+        if await provider.is_consent_rate_limited():
+            return HTMLResponse(
+                "<h1>Too many failed authorization attempts</h1><p>Please wait before retrying.</p>",
+                status_code=429,
+                headers={**_CONSENT_HEADERS, "Retry-After": "60"},
+            )
         password = str(form.get("password", ""))
         if not provider.verify_approval_password(password):
+            invalidated, globally_limited = await provider.record_consent_failure(request_id)
+            if globally_limited:
+                return HTMLResponse(
+                    "<h1>Too many failed authorization attempts</h1><p>Please wait before retrying.</p>",
+                    status_code=429,
+                    headers={**_CONSENT_HEADERS, "Retry-After": "60"},
+                )
+            if invalidated:
+                return HTMLResponse(
+                    "<h1>Authorization request invalidated</h1><p>Too many failed password attempts; restart authorization.</p>",
+                    status_code=400,
+                    headers=_CONSENT_HEADERS,
+                )
             return _render_consent_page(pending, error="Incorrect approval password.", status_code=401)
         redirect_url = await provider.complete_authorization(request_id)
         if redirect_url is None:

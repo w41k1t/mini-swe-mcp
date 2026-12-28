@@ -50,6 +50,7 @@ class TrajectoryRecorder:
                 "omitted_chars": rendered.omitted_chars,
                 "log_capped": job.log_capped,
                 "log_path": job.log_path_container,
+                "error": job.error,
                 "output": rendered.text,
             }
             line = json.dumps(event, ensure_ascii=False) + "\n"
@@ -82,9 +83,12 @@ def export_mini_swe_trajectory(jsonl_path: Path | str, output_path: Path | str |
             if not raw:
                 continue
             try:
-                events.append(json.loads(raw))
+                parsed = json.loads(raw)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"Invalid JSON on line {line_no} of {source}: {exc}") from exc
+            if not isinstance(parsed, dict):
+                raise ValueError(f"Expected JSON object on line {line_no} of {source}")
+            events.append(parsed)
 
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SERVER_INSTRUCTIONS.strip()},
@@ -136,10 +140,21 @@ def export_mini_swe_trajectory(jsonl_path: Path | str, output_path: Path | str |
     if output_path is not None:
         dest = Path(output_path).expanduser().resolve()
         dest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        dest.write_text(json.dumps(trajectory, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        payload = json.dumps(trajectory, indent=2, ensure_ascii=False) + "\n"
+        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        handle = None
         try:
-            dest.chmod(0o600)
-        except OSError:
-            pass
+            os.fchmod(fd, 0o600)
+            handle = os.fdopen(fd, "w", encoding="utf-8")
+        except Exception:
+            if handle is None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            raise
+        with handle:
+            handle.write(payload)
+            handle.flush()
 
     return trajectory

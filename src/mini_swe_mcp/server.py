@@ -45,7 +45,7 @@ from .prompts import (
     SERVER_INSTRUCTIONS,
     SWE_SOLVE_PROMPT_TEMPLATE,
 )
-from .sandbox import ensure_sandbox
+from .sandbox import ensure_sandbox, inspect_container
 from .trajectories import TrajectoryRecorder
 
 logger = logging.getLogger(__name__)
@@ -207,7 +207,7 @@ def create_mcp_server(
             read_only_hint=False,
             destructive_hint=True,
             idempotent_hint=False,
-            open_world_hint=False,
+            open_world_hint=bool(settings.sandbox_network),
         ),
         structured_output=False,
     )
@@ -262,13 +262,31 @@ def create_mcp_server(
     def sandbox_info_resource() -> str:
         jobs = manager.list_jobs()
         active_jobs = sum(1 for item in jobs if item.status == "running")
+        workspace_ro: bool | None = settings.sandbox_read_only
+        network_enabled: bool | None = settings.sandbox_network
+        container_image: str | None = settings.sandbox_image
+        container_running: bool | None = None
+        if isinstance(manager.runner, DockerRunner):
+            try:
+                live = inspect_container(settings.docker_bin, settings.container_name)
+                if live.exists:
+                    container_running = live.running
+                    container_image = live.image or container_image
+                    if live.workspace_read_only is not None:
+                        workspace_ro = live.workspace_read_only
+                    if live.network_mode is not None:
+                        network_enabled = live.network_enabled
+            except Exception:  # noqa: BLE001 - never fail resource read if inspect errors
+                logger.debug("Failed to inspect container for sandbox://info", exc_info=True)
         payload = {
             "name": "mini-swe-mcp",
             "version": __version__,
             "transport": settings.transport,
             "container_name": settings.container_name,
-            "workspace_read_only": settings.sandbox_read_only,
-            "network_enabled": settings.sandbox_network,
+            "container_image": container_image,
+            "container_running": container_running,
+            "workspace_read_only": workspace_ro,
+            "network_enabled": network_enabled,
             "tools": ["bash", "job_manage"],
             "limits": {
                 "max_concurrent_jobs": settings.max_concurrent_jobs,

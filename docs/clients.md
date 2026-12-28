@@ -15,8 +15,8 @@
 # Standard writable sandbox (offline by default)
 claude mcp add mini-swe -- mini-swe-mcp stdio --workspace ~/mcp-workspace
 
-# Read-only code review sandbox
-claude mcp add mini-swe-review -- mini-swe-mcp stdio --workspace ~/mcp-workspace --read-only
+# Read-only code review sandbox (use a distinct --container when running alongside writable mode)
+claude mcp add mini-swe-review -- mini-swe-mcp stdio --workspace ~/mcp-workspace --container mini-swe-mcp-review --read-only
 ```
 
 Verify inside Claude Code with `/mcp`. You will see strictly 2 tools (`bash`, `job_manage`), 3 opt-in prompts (`/mcp__mini-swe__swe_solve`, `/mcp__mini-swe__code_review`, `/mcp__mini-swe__debug_failure`), and the `sandbox://info` resource.

@@ -57,6 +57,6 @@ On `job_manage(action="cancel")` or `timeout_seconds`:
 ## 5. HTTP & OAuth Security
 
 - Remote HTTP mode binds strictly to loopback (`127.0.0.1` / `localhost` / `::1`) and relies on `cloudflared` or Caddy for TLS.
-- `HostCheckMiddleware` + FastMCP `TransportSecuritySettings` block DNS rebinding and unrecognized `Host`/`Origin` headers with `421`.
-- `/oauth/consent` sets `Cache-Control: no-store`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and strict CSP.
+- `HostCheckMiddleware` + MCP `TransportSecuritySettings` block DNS rebinding and unrecognized `Host`/`Origin` headers with `421`.
+- `/oauth/consent` sets `Cache-Control: no-store`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, strict CSP, checks same-origin `Origin` on `POST`, and enforces per-request and global password brute-force limits.
 - See [`SECURITY.md`](../SECURITY.md) for responsible disclosure instructions.
