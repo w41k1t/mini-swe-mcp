@@ -1,104 +1,114 @@
-# mini-swe-mcp（繁體中文指南）
+<p align="center">
+  <img src="assets/banner.svg" alt="mini-swe-mcp — 以 mini-swe-agent 哲學打造的 2-Tool Docker 硬化 MCP Server" width="100%"/>
+</p>
 
-[English](README.md) · **繁體中文** · [客戶端設定](docs/clients.md) · [OAuth 2.1 與遠端部署](docs/remote-oauth.md) · [安全模型](docs/security.md)
+<p align="center">
+  <a href="https://github.com/w41k1t/mini-swe-mcp/actions/workflows/ci.yml"><img src="https://github.com/w41k1t/mini-swe-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"/></a>
+  <img src="https://img.shields.io/badge/python-3.11%2B-3776ab.svg" alt="Python 3.11+"/>
+</p>
 
-以 `mini-swe-agent` 的極簡哲學打造的 **2-Tool Docker 沙盒 MCP Server**：`tools/list` 嚴格只暴露 `bash` 與 `job_manage` 兩顆工具，所有指令都在硬化受限的 Docker/Podman 沙盒中執行。同時支援：
+<p align="center">
+  <a href="README.md">English</a> · <strong>繁體中文</strong> · <a href="docs/clients.md">客戶端設定</a> · <a href="docs/remote-oauth.md">OAuth 2.1</a> · <a href="docs/security.md">安全模型</a> · <a href="examples/claude-desktop/README.md">範例</a>
+</p>
 
-- **本機 `stdio` 模式**（`mini-swe-mcp stdio --workspace ~/mcp-workspace`）：零 OAuth 設定，30 秒接入 Claude Desktop、Claude Code、Cursor、Windsurf、VS Code、Zed、OpenCode，自動啟動硬化沙盒。
-- **遠端 Streamable HTTP + OAuth 2.1 模式**（`mini-swe-mcp serve`）：由 `cloudflared` Named Tunnel（或 Caddy）終結 HTTPS，Server 只綁 `127.0.0.1`；認證採用 **OAuth 2.1（PKCE S256 + DCR 或 static client + non-rotating refresh token）**，未完成認證設定時拒絕啟動（fail-closed），支援 Gemini App 與 ChatGPT Remote MCP。
-- **零額外 Tool Token 的 `mini-swe-agent` 強化**：可選 MCP Prompts（`swe_solve`、`code_review`、`debug_failure`）、唯讀資源 `sandbox://info`，以及可選 JSONL 稽核與 `.traj.json` 軌跡匯出。
+**[mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent)** 證明了只靠 `bash` 就能在 **SWE-bench Verified 拿下 >74%**，完全不需要 25 顆臃腫的自訂工具。**`mini-swe-mcp`** 將這套極簡哲學帶到所有 MCP 客戶端——`tools/list` **嚴格只暴露 2 顆工具**（`bash`、`job_manage`），所有指令在**離線硬化 Docker/Podman 沙盒**中執行，同時支援本機 **`stdio`** 與遠端 **fail-closed OAuth 2.1 Streamable HTTP**。
 
-> 本專案受 [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent)（MIT）啟發，與 SWE-agent 團隊沒有官方關聯；詳見 `THIRD_PARTY_NOTICES.md`。
-
----
+> 本專案受 [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent)（MIT）啟發，與 SWE-agent 團隊無官方關聯；詳見 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 ## 快速開始
 
-### 1. 本機 MCP Client（Claude Desktop / Claude Code / Cursor / VS Code）
-
 ```bash
-git clone https://github.com/w41k1t/mini-swe-mcp.git
-cd mini-swe-mcp
-docker compose build
-python3 -m venv .venv && .venv/bin/pip install -e .
-
-# Claude Code 一行加入
-claude mcp add mini-swe -- .venv/bin/mini-swe-mcp stdio --workspace ~/mcp-workspace
-
-# 唯讀 code review 模式
-.venv/bin/mini-swe-mcp stdio --workspace ~/mcp-workspace --read-only
-
-# 啟用指令軌跡記錄（可匯出 mini-swe-agent 格式 .traj.json）
-.venv/bin/mini-swe-mcp stdio --workspace ~/mcp-workspace --traj-dir ./data/trajectories
+git clone https://github.com/w41k1t/mini-swe-mcp.git && cd mini-swe-mcp
+docker compose build      # 或：docker pull ghcr.io/w41k1t/mini-swe-sandbox:latest
+pip install -e .
 ```
 
-### 2. 遠端 HTTPS + OAuth 2.1（Gemini App / ChatGPT）
-
+**Claude Code**（一行加入）：
 ```bash
-# 互動式產生 .env（0600 權限、自動產生高熵密碼與 UID/GID）
-.venv/bin/mini-swe-mcp init
-
-# 啟動硬化離線沙盒容器
-docker compose up -d --build
-
-# 一次檢查 Docker 硬化參數、UID/GID log 掛載與 OAuth 設定
-.venv/bin/mini-swe-mcp doctor
-
-# 啟動 Streamable HTTP Server（與直接執行 mini-swe-mcp 相同）
-.venv/bin/mini-swe-mcp serve
+claude mcp add mini-swe -- mini-swe-mcp stdio --workspace ~/mcp-workspace
 ```
 
----
+**Claude Desktop / Cursor / Windsurf / VS Code / Zed**（本機 `stdio`，零 OAuth 設定）：
+```json
+{
+  "mcpServers": {
+    "mini-swe": {
+      "command": "mini-swe-mcp",
+      "args": ["stdio", "--workspace", "/absolute/path/to/mcp-workspace"]
+    }
+  }
+}
+```
+> 加上 `"--read-only"` 切換唯讀 review 模式、`"--net"` 暫時開放出網裝套件，或 `"--traj-dir", "/path/to/trajs"` 記錄完整軌跡。
 
-## 核心設計重點
-
-| 項目 | 實作細節 |
-| --- | --- |
-| **兩顆工具** | `bash`（同步等待 1..45s，逾時自動轉背景；硬上限 5..900s）與 `job_manage`（`status` / `cancel` / `list`，支援長輪詢 0..30s）。 |
-| **常駐沙盒 + 每次獨立 `docker exec`** | 兼具低延遲與 stateless subshell 隔離；`cd` 與區域環境變數不跨次殘留。 |
-| **容器硬化** | 非 root UID/GID 對齊、`read_only: true`、`cap_drop: [ALL]`、`no-new-privileges`、`network_mode: none`、`init: true`、`mem_limit: 4g`、`cpus: 2.0`、`pids_limit: 256`、`tmpfs /tmp (256m)`。 |
-| **截斷與 `:ro` Log 切片** | 輸出超過 12,000 字元保留頭 5,000 + 尾 5,000；完整輸出由宿主機邊讀邊寫入（硬上限 10 MB）並以 `:ro` 掛進 `/tmp/mini-swe-logs`，可用 `nl -ba <log_path> \| sed -n '200,320p'` 精準讀取。 |
-| **背景行程清理** | `setsid` PGID + `MINI_SWE_JOB_ID` `/proc/*/environ` 雙重清理，並驗證 `/proc/<pid>/stat` starttime 降低 PID 重用風險。 |
-| **OAuth 2.1（HTTP 模式）** | PKCE S256、DCR（強制 redirect host allowlist）、static client、non-rotating sliding refresh token、`/revoke`、Token SHA-256 雜湊儲存、`HostCheckMiddleware`（421）。 |
-
----
-
-## 常用 CLI 指令
-
+**Gemini App / ChatGPT Remote MCP**（Streamable HTTP + fail-closed OAuth 2.1）：
 ```bash
-mini-swe-mcp                     # 啟動 Streamable HTTP + OAuth 2.1 Server（預設）
-mini-swe-mcp serve               # 同上，支援 --host / --port / --auto-start / --traj-dir
-mini-swe-mcp stdio --workspace . # 啟動本機 stdio MCP Server（自動管理硬化沙盒）
-mini-swe-mcp init                # 產生 0600 .env 設定檔與隨機秘密
-mini-swe-mcp doctor              # 檢查 Docker/Podman、硬化設定、log probe、workspace 安全與 OAuth
-mini-swe-mcp sandbox up|down|reset|status|shell
-mini-swe-mcp traj export data/trajectories/session-*.jsonl -o session.traj.json
+mini-swe-mcp init             # 產生 0600 .env（隨機高熵秘密 + 自動偵測 UID/GID）
+docker compose up -d --build  # 啟動離線硬化沙盒容器
+mini-swe-mcp doctor           # 檢查容器硬化、UID/GID log 掛載與 OAuth 設定
+mini-swe-mcp serve            # 監聽 127.0.0.1:8765/mcp，由 cloudflared / Caddy 終結 HTTPS
 ```
 
+## 為什麼 2 顆工具勝過 25 顆
+
+| 比較項目 | **mini-swe-mcp** | 無沙盒 Bash MCP | 常見 20+ 工具 MCP | 每次冷啟 `docker run` |
+| --- | :---: | :---: | :---: | :---: |
+| `tools/list` 工具數 | **2（`bash`、`job_manage`）** | 1–2 | 20–40+ | 1–2 |
+| Schema Token 開銷 *（實測）* | **~1,198 tokens** *（4,792 字元）* | 低 | ~3,300–15,000+ | 低 |
+| 預設硬化沙盒（`read_only`、`cap_drop=ALL`、`network=none`） | **預設開啟** | 無 | 極少 | 有 |
+| 延遲 + 每次 stateless subshell | **快（常駐 `docker exec`）** | 快 | N/A | 冷啟動慢 |
+| 背景任務 + `setsid`/`/proc` 逃逸子行程清理 | **有** | 極少 | 極少 | 困難 |
+| 頭尾截斷 + 10 MB `:ro` Log 切片 | **有** | 無 | 部分 | 無 |
+| Fail-closed OAuth 2.1（PKCE + DCR）與 `.traj.json` | **有** | 無 | 無 | 無 |
+
+*執行 `python benchmarks/token_overhead.py` 與 `python benchmarks/exec_latency.py` 可重現基準數據（`SERVER_INSTRUCTIONS` 約另計 172 tokens）。*
+
+工具回傳採**結構化純文字**（避免把 `git diff` 塞進 JSON 產生大量跳脫）：
+
+```text
+status: completed
+exit_code: 0
+truncated: false
+log_capped: false
+elapsed_seconds: 0.14
+log_path: /tmp/mini-swe-logs/job-8a1c3f02b9e41d77.log
 ---
+src/app.py:42: return total + tax
+```
 
-## 進階模式與文件
+## 架構
 
-- **暫時開啟容器出網**：`docker compose -f docker-compose.yml -f docker-compose.net.yml up -d --force-recreate`（或 `stdio --net`）
-- **唯讀 Review 模式**：`docker compose -f docker-compose.yml -f docker-compose.review.yml up -d --force-recreate`（或 `stdio --read-only`）
-- **Node.js 24 工具鏈**：`docker compose -f docker-compose.yml -f docker-compose.node.yml up -d --build --force-recreate`
-- **其他工具鏈（Go / Rust / Java）**：在 `.env` 設定 `EXTRA_APT_PACKAGES="golang-go cargo"` 後重建映像。
-- 完整英文專題文件：
-  - [各 MCP 客戶端接入設定（Claude / Cursor / Gemini / ChatGPT）](docs/clients.md)
-  - [OAuth 2.1、cloudflared 與 421/401 排錯](docs/remote-oauth.md)
-  - [威脅模型與安全架構](docs/security.md)
-  - [自訂工具鏈與 Podman](docs/toolchains.md)
-  - [軌跡記錄與 `.traj.json` 匯出](docs/trajectories.md)
+<p align="center">
+  <img src="assets/architecture.svg" alt="mini-swe-mcp architecture" width="100%"/>
+</p>
 
----
+## 核心特性
 
-## 測試
+- **預設硬化容器**：`read_only` rootfs、`cap_drop=ALL`、`no-new-privileges`、`network_mode=none`、`pids_limit=256`、`tmpfs /tmp (nosuid,nodev)`、非 root UID/GID 與宿主機對齊，並拒絕掛載 `/`、`$HOME`、`/etc/*`、`/var/run/*`、`~/.ssh`（[`docs/security.md`](docs/security.md)）。
+- **串流截斷 + `:ro` Log 切片**：輸出超過 12,000 字元時保留頭 5,000 + 尾 5,000；完整輸出（硬上限 10 MB）寫在宿主機並唯讀掛進 `/tmp/mini-swe-logs/<job_id>.log`，可用 `nl -ba | sed -n` 精準讀取。
+- **可靠背景任務**：超過 `wait_seconds`（1–45s）自動轉背景；`job_manage` 支援長輪詢 `status`，`cancel` 同時終止 `setsid` process group 與帶 `MINI_SWE_JOB_ID` 標籤的逃逸子行程。
+- **Fail-closed OAuth 2.1（HTTP 模式）**：PKCE S256、DCR redirect host allowlist 或 static client、non-rotating sliding refresh token、token 與授權碼皆以 SHA-256 雜湊儲存、同意頁防暴力破解與同源檢查、`HostCheckMiddleware`（421）（[`docs/remote-oauth.md`](docs/remote-oauth.md)）。
+- **零額外 Tool Token 的強化**：內建 3 個可選 MCP Prompts（`swe_solve`、`code_review`、`debug_failure`）、唯讀資源 `sandbox://info`，以及 `0600` JSONL 匯出 `mini-swe-agent` 格式 `.traj.json`（[`docs/trajectories.md`](docs/trajectories.md)）。
+- **可組合工具鏈**：支援 `--read-only`、`--net`、Node.js 24（`docker-compose.node.yml`）、`EXTRA_APT_PACKAGES` 與 rootless Podman（`--docker-bin podman`）（[`docs/toolchains.md`](docs/toolchains.md)）。
+
+## 常用 CLI
 
 ```bash
-# 單元測試（不需 Docker）
-.venv/bin/pytest -q -m 'not e2e'
-
-# 端對端測試（需先啟動沙盒容器）
-docker compose up -d --build
-.venv/bin/pytest -q
+mini-swe-mcp stdio --workspace ~/mcp-workspace [--read-only] [--net] [--traj-dir ./trajs]
+mini-swe-mcp serve                                 # 啟動 Streamable HTTP + OAuth 2.1（預設）
+mini-swe-mcp init                                  # 互動式產生 0600 .env 與隨機秘密
+mini-swe-mcp doctor                                # 一次檢查容器硬化、log 掛載與 OAuth
+mini-swe-mcp sandbox up|down|reset|status|shell    # 管理硬化沙盒容器
+mini-swe-mcp traj export <session.jsonl> -o out.traj.json
 ```
+
+## 範例、文件與測試
+
+- **實戰範例**：[Claude Desktop & Code](examples/claude-desktop/README.md) · [Gemini App（網頁／手機）](examples/gemini-app/README.md) · [Python 客戶端（`stdio`）](examples/python_client.py)
+- **詳細文件（英文）**：[9 種 MCP 客戶端](docs/clients.md) · [遠端 OAuth 2.1](docs/remote-oauth.md) · [安全模型](docs/security.md) · [工具鏈與 Podman](docs/toolchains.md) · [軌跡匯出](docs/trajectories.md) · [基準測試](benchmarks/README.md)
+- **執行測試**：`.venv/bin/pytest -q -m 'not e2e'`（108 項單元測試，免 Docker），或 `docker compose up -d --build && .venv/bin/pytest -q`（含完整 Docker E2E）。
+
+## 授權
+
+MIT — 詳見 [`LICENSE`](LICENSE)、[`CONTRIBUTING.md`](CONTRIBUTING.md) 與 [`SECURITY.md`](SECURITY.md)。
